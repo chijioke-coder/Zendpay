@@ -1,1 +1,1 @@
-<span class="logo"><svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><rect width="32" height="32" rx="9" fill="var(--primary)"/><path d="M9 10h14l-9 12h9" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><b>Zendpay</b></span>
+{% if brand.logo %}<span class="logo"><img src="{{ url_for('brand', kind='logo') }}?v={{ brand.logo|urlencode }}" alt="instantPay"></span>{% else %}<span class="logo"><span class="logomark">{{ icon('bolt', 18) }}</span><b>instant<span>Pay</span></b></span>{% endif %}

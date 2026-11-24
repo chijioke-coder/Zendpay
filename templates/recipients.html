@@ -1,0 +1,11 @@
+{% extends "user_base.html" %}
+{% block title %}Saved recipients · instantPay{% endblock %}
+{% block header %}{% set back=url_for('me') %}{% set title='Saved recipients' %}{% include "_back.html" %}{% endblock %}
+{% block content %}
+<section class="card">
+{% for r in rows %}<div class="tx" style="border-top:{{ '0' if loop.first else '' }}"><span class="avatar2 chip-av ico out">{{ r['name'][0]|upper }}</span><span class="mid"><b>{{ r['name'] }}</b><small>{{ r['bank_name'] or 'instantPay' }} · {{ r['account_number'] }}</small></span>
+<a class="btn sm" href="{{ url_for('transfer_bank' if r['kind']=='bank' else 'transfer') }}?acct={{ r['account_number'] }}{% if r['bank_name'] %}&bank={{ r['bank_name']|urlencode }}{% endif %}">Send</a>
+<form method="post" action="{{ url_for('recipient_delete', rid=r['id']) }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="icon-btn" aria-label="Remove">{{ icon('trash',16) }}</button></form></div>
+{% else %}<p class="muted center pad">No saved recipients. Open a completed transfer and tap <b>Save recipient</b>.</p>{% endfor %}
+</section>
+{% endblock %}

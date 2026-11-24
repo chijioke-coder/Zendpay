@@ -13,7 +13,8 @@
   {% if t['note'] %}<div class="row"><span class="muted">Note</span><b>{{ t['note'] }}</b></div>{% endif %}
   <div class="row"><span class="muted">Date</span><b>{{ t['created_at']|dfull }}</b></div>
   <div class="row"><span class="muted">Reference</span><b>{{ t['ref'] }}</b></div>
-  
+  <p class="sim-note">Virtual funds · not a bank receipt.</p>
 </section>
+{% if can_save and not saved %}<form method="post" action="{{ url_for('recipient_add') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="ref" value="{{ t['ref'] }}"><button class="btn ghost" style="margin-bottom:10px">Save recipient</button></form>{% elif saved %}<p class="muted center small">Saved in your recipients.</p>{% endif %}
 <a class="btn primary" href="{{ url_for('home') }}">Done</a>
 {% endblock %}

@@ -1,15 +1,18 @@
 {% extends "user_base.html" %}
-{% block title %}Me · Zendpay{% endblock %}
-{% block header %}<header class="hello"><div></div><a class="icon-btn" href="{{ url_for('settings') }}" aria-label="Settings">⚙</a></header>{% endblock %}
+{% block title %}Profile · instantPay{% endblock %}
+{% block header %}
+<section class="profile-hero"><a class="hbtn" href="{{ url_for('settings') }}" aria-label="Settings">{{ icon('gear',20) }}</a>
+  <div class="avatar">{{ g.user['first_name'][0]|upper }}</div><h2>{{ g.user['first_name'] }} {{ g.user['surname'] }}</h2>
+  <span class="pill">{{ g.user['status']|capitalize }}{% if g.user['kyc_status']=='verified' %} · Verified{% endif %}</span></section>
+{% endblock %}
 {% block content %}
-<a class="card who" href="{{ url_for('profile') }}"><span class="avatar">{{ g.user['first_name'][0] }}</span><div><h2>{{ g.user['first_name']|upper }} ›</h2><span class="pill successful">{{ g.user['status']|capitalize }}</span></div></a>
-<section class="card">
-  <div class="row"><b>Total Balance <button class="eye-sm" data-hide>👁</button></b><b data-secret="{{ g.user['balance']|money(g.user['currency']) }}">{{ g.user['balance']|money(g.user['currency']) }}</b></div>
-</section>
+<div class="stats"><div><span>Transactions</span><b>{{ stats.tx }}</b></div><div><span>Recipients</span><b>{{ stats.recipients }}</b></div></div>
 <section class="card menu">
-  <a href="{{ url_for('transactions') }}"><i>☰</i>Transactions<span>›</span></a>
-  <a href="{{ url_for('deposit') }}"><i>⬇</i>Add Money<span>›</span></a>
-  <a href="{{ url_for('profile') }}"><i>👤</i>Profile Info<span>›</span></a>
-  <a href="{{ url_for('settings') }}"><i>⚙</i>Settings<span>›</span></a>
+  <a href="{{ url_for('notifications') }}"><i>{{ icon('bell',20) }}</i>Notifications<span class="go">{% if unread %}<span class="badge">{{ unread }}</span>{% endif %}{{ icon('chev',18) }}</span></a>
+  <a href="{{ url_for('kyc') }}"><i>{{ icon('id',20) }}</i>Identity verification<span class="go"><span class="pill {{ {'none':'none','pending':'pending','verified':'verified','declined':'declined'}[g.user['kyc_status']] }}">{{ {'none':'Not verified','pending':'Under review','verified':'Verified','declined':'Declined'}[g.user['kyc_status']] }}</span>{{ icon('chev',18) }}</span></a>
+  <a href="{{ url_for('recipients') }}"><i>{{ icon('users',20) }}</i>Saved recipients<span class="go">{{ icon('chev',18) }}</span></a>
+  <a href="{{ url_for('profile') }}"><i>{{ icon('user',20) }}</i>Profile info<span class="go">{{ icon('chev',18) }}</span></a>
+  <a href="{{ url_for('settings') }}"><i>{{ icon('gear',20) }}</i>Settings<span class="go">{{ icon('chev',18) }}</span></a>
 </section>
+<form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn ghost wide">{{ icon('logout',18) }} Sign out</button></form>
 {% endblock %}

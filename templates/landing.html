@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}instantPay · Send money the instant way{% endblock %}
+{% block bodyclass %}lp{% endblock %}
+{# Landing copy deliberately makes no claims of regulation, licensing or bank-grade security: instantPay is a simulation. #}
+{% block body %}
+<header class="lp-nav"><div class="lp-wrap">
+  <a href="{{ url_for('index') }}">{% include "_logo.html" %}</a>
+  <nav class="lp-links"><a href="#features">Features</a><a href="#how">How it works</a></nav>
+  <span class="grow"></span>
+  <button class="icon-btn" data-theme-toggle aria-label="Toggle dark mode">{{ icon('moon',18) }}{{ icon('sun',18) }}</button>
+  <a class="btn ghost" href="{{ url_for('login') }}">Sign in</a>
+</div></header>
+
+<section class="lp-wrap lp-hero">
+  <div>
+    <span class="lp-kicker"><i></i>A banking practice app</span>
+    <h1>Money that moves <em>instantly.</em></h1>
+    <p class="lp-sub">Open a virtual account, send money to friends and banks, and watch your spending, all in a safe practice environment with no real money involved.</p>
+    <div class="lp-cta"><a class="btn primary" href="{{ url_for('signup') }}">Open an account</a><a class="btn ghost" href="{{ url_for('login') }}">Sign in</a></div>
+    <ul class="lp-points"><li>{{ icon('check',16) }}Free to join</li><li>{{ icon('check',16) }}Virtual funds only</li><li>{{ icon('check',16) }}Light &amp; dark modes</li></ul>
+  </div>
+  <div class="lp-visual">
+    <span class="blob a"></span><span class="blob b"></span>
+    <div class="lp-phone"><div class="phone-in">
+      <div class="mini-top"><span class="logo"><span class="logomark">{{ icon('bolt',14) }}</span><b>instant<span>Pay</span></b></span>{{ icon('bell',18) }}</div>
+      <div class="mini-card"><small>Available balance</small><b>$2,450.00</b></div>
+      <div class="mini-acts"><span><i>{{ icon('user',18) }}</i>Send</span><span><i>{{ icon('bank',18) }}</i>Bank</span><span><i>{{ icon('chart',18) }}</i>Insights</span></div>
+      <div class="mini-tx"><span class="ico out">{{ icon('up-right',16) }}</span><div>Transfer to Ada<small>Today</small></div><b>-$40.00</b></div>
+      <div class="mini-tx"><span class="ico in">{{ icon('down-left',16) }}</span><div>Transfer from Sam<small>Yesterday</small></div><b class="plus">+$120.00</b></div>
+    </div></div>
+    <div class="float-chip">{{ icon('check',16) }}<div><b>Transfer sent</b><small>Sample screen</small></div></div>
+  </div>
+</section>
+
+<section class="lp-wrap lp-sec" id="features">
+  <span class="lp-kicker"><i></i>Everything in one place</span>
+  <h2>Simple tools for practising everyday banking.</h2>
+  <div class="lp-cards">
+    <div class="lp-card red"><span class="ico-box">{{ icon('send',22) }}</span><h3>Send in seconds</h3><p>Transfer to any instantPay account number, or pick a bank and confirm the account name before you pay.</p><div class="demo"><small>Confirm recipient</small><b>Ada Lovelace</b></div></div>
+    <div class="lp-card"><span class="ico-box">{{ icon('chart',22) }}</span><h3>Spendings insights</h3><p>See where your virtual money goes each month.</p><div class="bars"><i style="height:30%"></i><i style="height:55%"></i><i class="hi" style="height:90%"></i><i style="height:40%"></i><i style="height:65%"></i><i style="height:25%"></i><i style="height:50%"></i></div></div>
+    <div class="lp-card"><span class="ico-box">{{ icon('bell',22) }}</span><h3>Stay informed</h3><p>Get updates from instantPay management right in your notifications.</p><div class="mini-n"><div>{{ icon('bell',16) }}Money received</div><div>{{ icon('shield',16) }}Verification update</div></div></div>
+  </div>
+</section>
+
+<section class="lp-dark" id="how"><div class="lp-wrap">
+  <span class="lp-kicker"><i></i>How it works</span>
+  <h2>Up and running in three steps.</h2>
+  <p class="lead">Create an account, get approved by instantPay management, and start practising. To add virtual funds, contact management directly.</p>
+  <div class="lp-feats">
+    <div class="lp-feat"><span class="ico-box">{{ icon('user',22) }}</span><b>1. Open an account</b><p>Choose your country and currency in three short steps.</p></div>
+    <div class="lp-feat"><span class="ico-box">{{ icon('id',22) }}</span><b>2. Get verified</b><p>Management reviews new accounts and optional identity checks (demo only).</p></div>
+    <div class="lp-feat"><span class="ico-box">{{ icon('send',22) }}</span><b>3. Send &amp; track</b><p>Make transfers, save recipients and download statements.</p></div>
+  </div>
+</div></section>
+
+<section class="lp-band"><span class="lp-kicker"><i></i>Ready to try it?</span><h2>Open your instantPay account today.</h2><a class="btn primary" href="{{ url_for('signup') }}">Get started</a></section>
+
+<footer class="lp-foot"><div class="lp-wrap">
+  <span class="logo"><span class="logomark">{{ icon('bolt',18) }}</span><b>instant<span>Pay</span></b></span>
+  <span class="small"><a href="{{ url_for('legal', page='terms') }}">Terms</a> &nbsp;·&nbsp; <a href="{{ url_for('legal', page='privacy') }}">Privacy</a> &nbsp;·&nbsp; <a href="{{ url_for('login') }}">Sign in</a></span>
+  <p class="fine">instantPay is a simulation for practice and demonstration. It is not a bank; all balances are virtual and have no monetary value.</p>
+</div></footer>
+{% endblock %}

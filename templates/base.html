@@ -1,15 +1,17 @@
 <!doctype html>
+{# instantPay is a simulation: balances are virtual. Notices live on the landing footer, About, Terms/Privacy, KYC page, CSV export and receipts (no top banner). #}
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="csrf" content="{{ csrf_token() }}">
-<title>{% block title %}Zendpay{% endblock %}</title>
-<script>try{var t=localStorage.getItem('zp-theme')||'system';var d=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light';}catch(e){}</script>
+<meta name="theme-color" content="#e11d48">
+<title>{% block title %}instantPay{% endblock %}</title>
+<link rel="icon" href="{{ url_for('favicon') }}{% if brand.favicon %}?v={{ brand.favicon|urlencode }}{% endif %}">
+<script>try{var t=localStorage.getItem('ip-theme')||'system';var d=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light';}catch(e){}</script>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body class="{% block bodyclass %}{% endblock %}" data-tz="{{ g.tz_name or '' }}">
-
 {% block body %}{% endblock %}
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 {% block scripts %}{% endblock %}

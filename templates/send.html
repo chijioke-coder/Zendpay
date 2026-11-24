@@ -1,0 +1,11 @@
+{% extends "user_base.html" %}
+{% block title %}Transfer · instantPay{% endblock %}
+{% block header %}{% set back=url_for('home') %}{% set title='Transfer' %}{% include "_back.html" %}{% endblock %}
+{% block content %}
+<div class="hubs">
+  <a class="hub" href="{{ url_for('transfer') }}"><span class="ico-box">{{ icon('user',22) }}</span><div><b>To an instantPay account</b><span>Instant, using a 10-digit account number</span></div></a>
+  <a class="hub" href="{{ url_for('transfer_bank') }}"><span class="ico-box">{{ icon('bank',22) }}</span><div><b>To a bank account</b><span>Pick from the banks available</span></div></a>
+</div>
+{% if recs %}<section class="card" style="margin-top:16px"><div class="card-head"><h3>Saved recipients</h3><a href="{{ url_for('recipients') }}">Manage</a></div>
+<div class="chips">{% for r in recs %}<a class="chip" href="{{ url_for('transfer_bank' if r['kind']=='bank' else 'transfer') }}?acct={{ r['account_number'] }}{% if r['bank_name'] %}&bank={{ r['bank_name']|urlencode }}{% endif %}"><span class="avatar2">{{ r['name'][0]|upper }}</span><span>{{ r['name'] }}</span></a>{% endfor %}</div></section>{% endif %}
+{% endblock %}

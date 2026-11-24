@@ -1,5 +1,8 @@
 {% extends "user_base.html" %}
+{% block title %}About · instantPay{% endblock %}
 {% block header %}{% set back=url_for('settings') %}{% set title='About' %}{% include "_back.html" %}{% endblock %}
 {% block content %}
-<section class="card"><p><b>Zendpay</b> is a great banking institution <b>for every one</b> </section>
+<section class="card"><p><b>instantPay</b> is a real-world <b>simulation</b> of a digital wallet, built for practice and demonstration. All balances, transfers and verification steps are virtual: no real money is stored or moved, balances have no monetary value, and instantPay is not a bank.</p>
+<p class="muted">Transfers work between instantPay accounts and to bank accounts that instantPay management has set up. Anything else shows "Service unavailable for this financial institution". To add funds to your account, contact instantPay management directly.</p>
+<p class="muted small"><a href="{{ url_for('legal', page='terms') }}">Terms</a> · <a href="{{ url_for('legal', page='privacy') }}">Privacy</a></p></section>
 {% endblock %}

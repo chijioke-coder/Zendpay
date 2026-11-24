@@ -1,0 +1,10 @@
+{% extends "user_base.html" %}
+{% block title %}Edit profile · instantPay{% endblock %}
+{% block header %}{% set back=url_for('settings') %}{% set title='Edit profile' %}{% include "_back.html" %}{% endblock %}
+{% block content %}
+<form method="post" class="card stack"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <label class="field sel"><small>COUNTRY</small><select name="country">{% for c in countries %}<option {{ 'selected' if c['name']==g.user['country'] }}>{{ c['name'] }}</option>{% endfor %}</select></label>
+  <label class="field"><small>PHONE NUMBER</small><input name="phone" inputmode="tel" value="{{ g.user['phone'] }}" required></label>
+  <p class="muted small">Name, email and currency can't be changed here.</p>
+  <button class="btn primary">Save changes</button></form>
+{% endblock %}

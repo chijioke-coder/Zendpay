@@ -1,22 +1,23 @@
 (function(){
   var root=document.documentElement;
-  function applyTheme(t){try{localStorage.setItem('zp-theme',t)}catch(e){}
+  function applyTheme(t){try{localStorage.setItem('ip-theme',t)}catch(e){}
     var d=t==='dark'||(t==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);root.dataset.theme=d?'dark':'light';markThemes();}
-  function markThemes(){var cur='system';try{cur=localStorage.getItem('zp-theme')||'system'}catch(e){}
+  function markThemes(){var cur='system';try{cur=localStorage.getItem('ip-theme')||'system'}catch(e){}
     document.querySelectorAll('[data-set-theme]').forEach(function(b){b.classList.toggle('on',b.dataset.setTheme===cur)})}
   document.addEventListener('click',function(e){
     var t=e.target.closest('[data-theme-toggle]');if(t){applyTheme(root.dataset.theme==='dark'?'light':'dark');return}
     t=e.target.closest('[data-set-theme]');if(t){applyTheme(t.dataset.setTheme);return}
-    t=e.target.closest('[data-eye]');if(t){var i=t.parentElement.querySelector('input');i.type=i.type==='password'?'text':'password';return}
-    t=e.target.closest('[data-copy]');if(t){navigator.clipboard&&navigator.clipboard.writeText(t.dataset.copy);t.textContent='✓';setTimeout(function(){t.textContent='⧉'},1200);return}
+    t=e.target.closest('[data-eye]');if(t){var i=t.parentElement.querySelector('input');i.type=i.type==='password'?'text':'password';t.parentElement.classList.toggle('shown',i.type==='text');return}
+    t=e.target.closest('[data-copy]');if(t){navigator.clipboard&&navigator.clipboard.writeText(t.dataset.copy);var sp=t.querySelector('span');if(sp){var o=sp.textContent;sp.textContent='Copied';setTimeout(function(){sp.textContent=o},1400)}return}
     t=e.target.closest('[data-hide]');if(t){toggleHide();return}
   });
   markThemes();
   // hide/show balance (remembered)
-  function paintHide(){var h=false;try{h=localStorage.getItem('zp-hide')==='1'}catch(e){}
-    document.querySelectorAll('[data-secret]').forEach(function(el){el.textContent=h?'••••••':el.dataset.secret})}
-  function toggleHide(){var h=false;try{h=localStorage.getItem('zp-hide')==='1';localStorage.setItem('zp-hide',h?'0':'1')}catch(e){}paintHide()}
+  function paintHide(){var h=false;try{h=localStorage.getItem('ip-hide')==='1'}catch(e){}
+    document.body.classList.toggle('hide-bal',h);document.querySelectorAll('[data-secret]').forEach(function(el){el.textContent=h?'••••••':el.dataset.secret})}
+  function toggleHide(){var h=false;try{h=localStorage.getItem('ip-hide')==='1';localStorage.setItem('ip-hide',h?'0':'1')}catch(e){}paintHide()}
   paintHide();
+  var gr=document.getElementById('greet');if(gr){var hr=new Date().getHours();gr.textContent=hr<12?'Good morning':hr<18?'Good afternoon':'Good evening'}
   // transfer helpers: recipient lookup + fee quote
   var csrf=(document.querySelector('meta[name=csrf]')||{}).content;
   var form=document.getElementById('tfForm');
@@ -29,11 +30,12 @@
         if(!j.ok){quote.hidden=true;return}quote.hidden=false;
         quote.textContent='Fee '+j.fee+' · You pay '+j.total+(j.converted?' · Recipient gets '+j.receives:'')}).catch(function(){})},250)}
     if(amt)amt.addEventListener('input',doQuote);
+    var qs=new URLSearchParams(location.search);
     if(acct)acct.addEventListener('input',function(){
       var v=acct.value.replace(/\D/g,'');to=null;look.hidden=true;
       if(v.length===10)fetch('/api/lookup?acct='+v).then(function(r){return r.json()}).then(function(j){
         look.hidden=false;if(j.found){to=j.currency;look.className='lookup';look.textContent='✓ '+j.name+' ('+j.currency+')';doQuote()}
-        else{look.className='lookup bad';look.textContent='Account not found on Zendpay'}})});
+        else{look.className='lookup bad';look.textContent='Account not found on instantPay'}})});
     if(kind==='bank'){
       var bacct=document.getElementById('bacct'),bankVal=document.getElementById('bankValue'),bfield=document.getElementById('bankField'),
           blabel=document.getElementById('bankLabel'),bsheet=document.getElementById('bankSheet'),blist=document.getElementById('bankList'),
@@ -71,10 +73,17 @@
             if(x[0]!==200){bmsgShow(x[1].error||'Try again shortly.');return}
             matches=x[1].banks||[];
             if(!matches.length){if(v.length>=10)bmsgShow('Service unavailable for this financial institution');return}
-            bfield.disabled=false;blabel.textContent='Select bank';blabel.className='ph';openBankSheet()}).catch(function(){})},300)
+            bfield.disabled=false;blabel.textContent='Select bank';blabel.className='ph';
+            var pre=window.__ipPreBank;window.__ipPreBank=null;
+            if(pre&&matches.indexOf(pre)>-1)chooseBank(pre);else openBankSheet()}).catch(function(){})},300)
       });
     }
   }
+  // prefill from saved recipients (?acct=&bank=)
+  if(form){var q2=new URLSearchParams(location.search),pa=q2.get('acct'),pb=q2.get('bank');
+    var fld=document.getElementById(form.dataset.kind==='bank'?'bacct':'acct');
+    if(fld&&pa){fld.value=pa;fld.dispatchEvent(new Event('input'));
+      if(pb&&form.dataset.kind==='bank'){window.__ipPreBank=pb}}}
   // PIN bottom sheet: opens when Send is tapped, submits the form once 4 digits are entered
   var send=document.getElementById('sendBtn'),sheet=document.getElementById('pinSheet');
   if(send&&sheet&&form){
@@ -110,10 +119,10 @@
   try{
     var tz=Intl.DateTimeFormat().resolvedOptions().timeZone,used=document.body.dataset.tz||'';
     if(tz&&tz!==used){
-      document.cookie='zp_tz='+encodeURIComponent(tz)+'; path=/; max-age=31536000; SameSite=Lax'+(location.protocol==='https:'?'; Secure':'');
-      if(document.querySelector('time.lt')&&!sessionStorage.getItem('zp-tz-reload')){sessionStorage.setItem('zp-tz-reload','1');location.reload();}
-    }else{sessionStorage.removeItem('zp-tz-reload');}
+      document.cookie='ip_tz='+encodeURIComponent(tz)+'; path=/; max-age=31536000; SameSite=Lax'+(location.protocol==='https:'?'; Secure':'');
+      if(document.querySelector('time.lt')&&!sessionStorage.getItem('ip-tz-reload')){sessionStorage.setItem('ip-tz-reload','1');location.reload();}
+    }else{sessionStorage.removeItem('ip-tz-reload');}
   }catch(e){}
   // keep csrf header available for fetch posts
-  window.ZP_CSRF=csrf;
+  window.IP_CSRF=csrf;
 })();

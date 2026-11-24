@@ -1,5 +1,5 @@
 (function(){
-  var C=window.ZP_COUNTRIES,CUR=window.ZP_CURRENCIES,form=document.getElementById('signupForm'),step=1,
+  var C=window.IP_COUNTRIES,CUR=window.IP_CURRENCIES,form=document.getElementById('signupForm'),step=1,
       country=null,currency=null,errBox=document.getElementById('formErr');
   var sheet=document.getElementById('sheet'),list=document.getElementById('sheetList'),search=document.getElementById('sheetSearch'),mode=null;
   function el(n){return form.elements[n]}
@@ -8,7 +8,7 @@
     document.getElementById('stepSub').textContent='Step '+n+' of 3 — '+['Personal','Account','Security'][n-1]+' details';
     var sts=document.querySelectorAll('#stepper .st'),bars=document.querySelectorAll('#stepper .bar');
     sts.forEach(function(s,i){s.classList.toggle('done',i+1<n);s.classList.toggle('now',i+1===n);
-      s.querySelector('i').textContent=i+1<n?'✓':['👤','⚙','🛡'][i]});
+      });
     bars.forEach(function(b,i){b.classList.toggle('done',i+1<n)});
     showErr('');window.scrollTo(0,0)}
   function showErr(m,field){errBox.hidden=!m;errBox.textContent=m||'';
@@ -59,7 +59,7 @@
     var body={surname:el('surname').value,first_name:el('first_name').value,email:el('email').value,country:country.name,
       phone:el('phone').value,account_type:el('account_type').value,currency:currency,password:el('password').value,
       confirm:el('confirm').value,pin:el('pin').value,terms:el('terms').checked};
-    fetch('/signup',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':window.ZP_CSRF},body:JSON.stringify(body)})
+    fetch('/signup',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF':window.IP_CSRF},body:JSON.stringify(body)})
       .then(function(r){return r.json().then(function(j){return[r.ok,j]})}).then(function(x){
         if(x[0]&&x[1].ok){location.href=x[1].next;return}
         btn.disabled=false;setStep(x[1].step||1);showErr(x[1].error||'Something went wrong.',x[1].field)})

@@ -1,0 +1,12 @@
+{% extends "user_base.html" %}
+{% block title %}Spendings · instantPay{% endblock %}
+{% block header %}{% set back=url_for('home') %}{% set title='Spendings' %}{% include "_back.html" %}{% endblock %}
+{% block content %}
+<form method="get" class="filters"><input type="month" name="month" value="{{ month }}" onchange="this.form.submit()"></form>
+<section class="card"><div class="sum"><span>Money in: <b class="plus">{{ tin|money(g.user['currency']) }}</b></span><span>Money out: <b>{{ tout|money(g.user['currency']) }}</b></span></div>
+  <div class="bars" aria-label="Spending per day">{% for b in bars %}<i class="{{ 'has' if b.amt }}" style="height:{{ b.pct }}%" title="Day {{ b.day }}: {{ b.amt|money(g.user['currency']) }}"></i>{% endfor %}</div>
+  <div class="axis"><span>1</span><span>{{ bars|length }}</span></div></section>
+<section class="card"><h3>Where it went</h3>
+{% for name, v in cats %}<div style="margin:12px 0"><div class="row" style="border:0;padding:0"><span>{{ name }}</span><b>{{ v|money(g.user['currency']) }}</b></div><div class="meter"><i style="width:{{ (v*100/total_cat)|round|int }}%"></i></div></div>{% else %}<p class="muted center pad">No spending this month.</p>{% endfor %}
+</section>
+{% endblock %}

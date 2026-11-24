@@ -1,6 +1,6 @@
 {% extends "user_base.html" %}
-{% block title %}Transactions · Zendpay{% endblock %}
-{% block header %}{% set back=url_for('home') %}{% set title='Transactions' %}{% set dl=url_for('tx_download', month=month, category=cat, status=st) %}{% include "_back.html" %}{% endblock %}
+{% block title %}History · instantPay{% endblock %}
+{% block header %}{% set back=url_for('home') %}{% set title='History' %}{% set dl=url_for('tx_download', month=month, category=cat, status=st) %}{% include "_back.html" %}{% endblock %}
 {% block content %}
 <form method="get" class="filters" id="filterForm">
   <select name="category" onchange="this.form.submit()"><option value="">All Categories</option>{% for c in categories %}<option {{ 'selected' if c==cat }}>{{ c }}</option>{% endfor %}</select>

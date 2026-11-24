@@ -1,12 +1,15 @@
 {% extends "user_base.html" %}
+{% block title %}Settings · instantPay{% endblock %}
 {% block header %}{% set back=url_for('me') %}{% set title='Settings' %}{% include "_back.html" %}{% endblock %}
 {% block content %}
 <section class="card menu">
-  <a href="{{ url_for('profile') }}"><i>👤</i>My Profile<span>›</span></a>
-  <a href="{{ url_for('change_pin') }}"><i>🔒</i>Payment Settings<span>›</span></a>
-  <a href="{{ url_for('change_password') }}"><i>🔑</i>Login Settings<span>›</span></a>
-  <a href="{{ url_for('theme') }}"><i>◐</i>Themes<span>›</span></a>
-  <a href="{{ url_for('about') }}"><i>ⓘ</i>About<span>›</span></a>
+  <a href="{{ url_for('profile') }}"><i>{{ icon('user',20) }}</i>My profile<span class="go">{{ icon('chev',18) }}</span></a>
+  <a href="{{ url_for('edit_profile') }}"><i>{{ icon('edit',20) }}</i>Edit profile<span class="go">{{ icon('chev',18) }}</span></a>
+  <a href="{{ url_for('kyc') }}"><i>{{ icon('id',20) }}</i>Identity verification<span class="go">{{ icon('chev',18) }}</span></a>
+  <a href="{{ url_for('change_pin') }}"><i>{{ icon('lock',20) }}</i>Payment settings<span class="go">{{ icon('chev',18) }}</span></a>
+  <a href="{{ url_for('change_password') }}"><i>{{ icon('key',20) }}</i>Login settings<span class="go">{{ icon('chev',18) }}</span></a>
+  <a href="{{ url_for('theme') }}"><i>{{ icon('moon',20) }}</i>Themes<span class="go">{{ icon('chev',18) }}</span></a>
+  <a href="{{ url_for('about') }}"><i>{{ icon('info',20) }}</i>About<span class="go">{{ icon('chev',18) }}</span></a>
 </section>
-<form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn ghost wide">Sign Out</button></form>
+<form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn ghost wide">Sign out</button></form>
 {% endblock %}

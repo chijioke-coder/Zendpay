@@ -1,13 +1,14 @@
 {% extends "auth_base.html" %}
-{% block title %}Sign in · Zendpay{% endblock %}
+{% block title %}Sign in · instantPay{% endblock %}
 {% block content %}
 <h1>Welcome back</h1>
-<p class="sub">Sign in to your Zendpay account</p>
+<p class="sub">Sign in to your instantPay account</p>
 <form method="post" class="stack" autocomplete="on">
   <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
   <label class="field"><input type="email" name="email" placeholder="Email address" required autocomplete="username"></label>
-  <label class="field pw"><input type="password" name="password" placeholder="Password" required autocomplete="current-password"><button type="button" class="eye" data-eye aria-label="Show password">👁</button></label>
-  <button class="btn primary" type="submit">Sign in →</button>
+  <label class="field pw"><input type="password" name="password" placeholder="Password" required autocomplete="current-password"><button type="button" class="eye" data-eye aria-label="Show password">{{ icon('eye',20) }}{{ icon('eye-off',20) }}</button></label>
+  <label class="check"><input type="checkbox" name="remember" value="1" checked> <span>Keep me signed in on this device</span></label>
+  <button class="btn primary" type="submit">Sign in {{ icon('arrow',18) }}</button>
 </form>
-<p class="center muted">New to Zendpay? <a href="{{ url_for('signup') }}">Create an account →</a></p>
+<p class="center muted">New to instantPay? <a href="{{ url_for('signup') }}">Open an account</a></p>
 {% endblock %}

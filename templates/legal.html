@@ -1,6 +1,8 @@
 {% extends "auth_base.html" %}
+{% block title %}{{ 'Terms of Service' if page=='terms' else 'Privacy Policy' }} · instantPay{% endblock %}
 {% block content %}
 <h1>{{ 'Terms of Service' if page=='terms' else 'Privacy Policy' }}</h1>
-
-<a class="btn ghost" href="javascript:history.back()">← Back</a>
+<div class="card"><p>instantPay is a <b>simulation</b> of a digital wallet. All balances, transfers and verification steps are virtual. No real money is held, moved or processed, and balances have no monetary value. instantPay is not a bank and is not a licensed financial institution. Do not enter real banking credentials, identity numbers or passwords you use elsewhere.</p>
+{% if page=='privacy' %}<p>The details you provide (name, email, phone, country) are stored in this simulation's database and are visible to instantPay management for administration and to review verification requests. Identity verification here only records the document type you choose; no document numbers or images are collected.</p>{% else %}<p>instantPay management may approve, restrict, suspend or delete any account at any time, and may send you notifications about your account.</p>{% endif %}</div>
+<a class="btn ghost" href="javascript:history.back()">Back</a>
 {% endblock %}

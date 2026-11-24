@@ -1,10 +1,25 @@
 {% extends "owner_base.html" %}
+{% block title %}Settings · instantPay{% endblock %}
 {% block content %}
-<h1>Owner settings</h1>
+<h1>Settings</h1>
+<div class="grid2">
+<section class="card"><h3>Logo</h3>
+  <div class="brandprev">{% if brand.logo %}<img src="{{ url_for('brand', kind='logo') }}?v={{ brand.logo|urlencode }}" alt="Logo">{% else %}<span class="muted">Using the default logo</span>{% endif %}</div>
+  <form method="post" enctype="multipart/form-data" class="stack"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="logo">
+    <label class="field"><small>PNG, JPG, WEBP or GIF · max 500 KB</small><input type="file" name="file" accept="image/png,image/jpeg,image/webp,image/gif" required></label>
+    <button class="btn primary">Upload logo</button></form>
+  {% if brand.logo %}<form method="post" style="margin-top:8px"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="action" value="reset_logo" class="btn ghost">Use default logo</button></form>{% endif %}</section>
+<section class="card"><h3>Favicon</h3>
+  <div class="brandprev">{% if brand.favicon %}<img src="{{ url_for('brand', kind='favicon') }}?v={{ brand.favicon|urlencode }}" alt="Favicon" style="height:32px">{% else %}<span class="muted">Using the default favicon</span>{% endif %}</div>
+  <form method="post" enctype="multipart/form-data" class="stack"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="favicon">
+    <label class="field"><small>PNG, ICO, JPG or WEBP · max 150 KB · square works best</small><input type="file" name="file" accept="image/png,image/x-icon,image/jpeg,image/webp,image/gif" required></label>
+    <button class="btn primary">Upload favicon</button></form>
+  {% if brand.favicon %}<form method="post" style="margin-top:8px"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button name="action" value="reset_favicon" class="btn ghost">Use default favicon</button></form>{% endif %}</section>
+</div>
 <form method="post" class="card stack"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><h3>Change password</h3>
-  <label class="field pw"><input type="password" name="current" placeholder="Current password" required><button type="button" class="eye" data-eye>👁</button></label>
-  <label class="field pw"><input type="password" name="new" placeholder="New password" required><button type="button" class="eye" data-eye>👁</button></label>
-  <label class="field pw"><input type="password" name="confirm" placeholder="Confirm new password" required><button type="button" class="eye" data-eye>👁</button></label>
+  <label class="field pw"><input type="password" name="current" placeholder="Current password" required><button type="button" class="eye" data-eye>{{ icon('eye',20) }}{{ icon('eye-off',20) }}</button></label>
+  <label class="field pw"><input type="password" name="new" placeholder="New password" required><button type="button" class="eye" data-eye>{{ icon('eye',20) }}{{ icon('eye-off',20) }}</button></label>
+  <label class="field pw"><input type="password" name="confirm" placeholder="Confirm new password" required><button type="button" class="eye" data-eye>{{ icon('eye',20) }}{{ icon('eye-off',20) }}</button></label>
   <button class="btn primary">Update password</button></form>
 <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn ghost">Sign out</button></form>
 {% endblock %}

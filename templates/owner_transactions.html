@@ -1,7 +1,7 @@
 {% extends "owner_base.html" %}
 {% block content %}
 <h1>All customer transactions</h1>
-<p><a href="{{ url_for('owner_ledger') }}">Owner ledger →</a></p>
+<p><a href="{{ url_for('owner_ledger') }}">Management ledger</a></p>
 <form method="get" class="filters"><select name="status" onchange="this.form.submit()"><option value="">All Status</option>{% for s in statuses %}<option {{ 'selected' if s==st }}>{{ s }}</option>{% endfor %}</select></form>
 <section class="card"><div class="tablewrap"><table>
 <tr><th>Date</th><th>Customer</th><th>Type</th><th>Counterparty</th><th>Amount</th><th>Status</th></tr>

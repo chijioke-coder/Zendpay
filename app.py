@@ -1,4 +1,6 @@
-"""Zendpay - a SIMULATION banking app. All money is virtual. No real funds are ever moved."""
+"""instantPay - a SIMULATION banking app. All money is virtual. No real funds are ever moved."""
+import base64
+import calendar
 import csv
 import io
 import math
@@ -24,10 +26,10 @@ from data import (ACCOUNT_TYPES, CATEGORIES, COUNTRIES, COUNTRY_TZ, CURRENCIES,
                   FEES, STATUSES)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.environ.get("ZENDPAY_DB", os.path.join(BASE, "zendpay.db"))
+DB_PATH = os.environ.get("INSTANTPAY_DB", os.path.join(BASE, "instantpay.db"))
 UNAVAILABLE_MSG = "Service unavailable for this financial institution"
-REJECTED_MSG = "Sorry, you currently cannot have an account with us. Thanks for trying Zendpay."
-SUSPENDED_MSG = "Your account has been suspended. Please contact Zendpay support."
+REJECTED_MSG = "Sorry, you currently cannot have an account with us. Thanks for trying instantPay."
+SUSPENDED_MSG = "Your account has been suspended. Please contact instantPay support."
 
 # Static files live in public/ so Vercel serves them from its CDN (Flask serves them locally).
 app = Flask(__name__, static_folder="public/static", static_url_path="/static")
@@ -39,7 +41,7 @@ ON_VERCEL = bool(os.environ.get("VERCEL"))
 
 
 def _secret():
-    env = os.environ.get("SECRET_KEY") or os.environ.get("ZENDPAY_SECRET")
+    env = os.environ.get("SECRET_KEY") or os.environ.get("INSTANTPAY_SECRET")
     if env:
         return env
     if IS_PG or ON_VERCEL:
@@ -54,7 +56,7 @@ def _secret():
 
 app.secret_key = _secret()
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=ON_VERCEL,
-                  PERMANENT_SESSION_LIFETIME=timedelta(hours=12))
+                  PERMANENT_SESSION_LIFETIME=timedelta(days=30), MAX_CONTENT_LENGTH=1_000_000)
 
 # --------------------------------------------------------------------------- db
 SCHEMA = """
@@ -69,6 +71,7 @@ CREATE TABLE IF NOT EXISTS users(
   password_hash TEXT NOT NULL, pin_hash TEXT,
   status TEXT NOT NULL DEFAULT 'pending',   -- pending|active|restricted|suspended|rejected|deleted
   status_note TEXT,
+  kyc_status TEXT NOT NULL DEFAULT 'none',   -- none|pending|verified|declined
   balance INTEGER NOT NULL DEFAULT 0 CHECK(balance>=0),  -- minor units (cents)
   created_at TEXT NOT NULL, decided_at TEXT, last_login TEXT
 );
@@ -83,12 +86,31 @@ CREATE TABLE IF NOT EXISTS transactions(
   FOREIGN KEY(user_id) REFERENCES users(id)
 );
 CREATE INDEX IF NOT EXISTS tx_user ON transactions(user_id, created_at);
-CREATE TABLE IF NOT EXISTS deposit_requests(
+CREATE TABLE IF NOT EXISTS notifications(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER NOT NULL, tx_id INTEGER,
-  amount INTEGER NOT NULL, currency TEXT NOT NULL,
+  user_id INTEGER NOT NULL, title TEXT NOT NULL, body TEXT,
+  is_read INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
+  FOREIGN KEY(user_id) REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS notif_user ON notifications(user_id, id);
+CREATE TABLE IF NOT EXISTS kyc_requests(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL, ref TEXT NOT NULL, doc_type TEXT NOT NULL, note TEXT,
   status TEXT NOT NULL DEFAULT 'pending',            -- pending|approved|declined
-  created_at TEXT NOT NULL, decided_at TEXT
+  review_note TEXT, created_at TEXT NOT NULL, decided_at TEXT,
+  FOREIGN KEY(user_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS saved_recipients(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL, kind TEXT NOT NULL,      -- internal|bank
+  name TEXT NOT NULL, account_number TEXT NOT NULL, bank_name TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  UNIQUE(user_id, kind, account_number, bank_name),
+  FOREIGN KEY(user_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS site_assets(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE, content_type TEXT NOT NULL, data_b64 TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS banks(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -157,7 +179,8 @@ class DB:
             sql += " RETURNING id"
         cur = self.conn.execute(sql, params)
         if is_insert:
-            return Result(cur, cur.fetchone()["id"])
+            row = cur.fetchone()
+            return Result(cur, row["id"] if row else None)
         return Result(cur)
 
     def close(self):
@@ -198,7 +221,27 @@ def new_account_number(db):
 
 
 def new_ref():
-    return "ZP" + "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(12))
+    return "IP" + "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(12))
+
+
+def notify(db, user_id, title, body=""):
+    """Add an in-app notification for a customer."""
+    db.execute("INSERT INTO notifications(user_id,title,body,created_at) VALUES(?,?,?,?)",
+               (user_id, title[:120], body[:500], now()))
+
+
+IMG_MAGIC = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF87a", "image/gif"),
+             (b"GIF89a", "image/gif"), (b"\x00\x00\x01\x00", "image/x-icon"))
+
+
+def sniff_image(b):
+    """Identify an uploaded image by its first bytes (never trust the filename). SVG is refused on purpose."""
+    for magic, ct in IMG_MAGIC:
+        if b.startswith(magic):
+            return ct
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 def seed_owner(db):
@@ -207,12 +250,12 @@ def seed_owner(db):
     password is generated and written to owner_credentials.txt."""
     if db.execute("SELECT 1 FROM users WHERE role='owner'").fetchone():
         return
-    email = (os.environ.get("OWNER_EMAIL") or os.environ.get("ZENDPAY_OWNER_EMAIL") or "owner@zendpay.local").strip().lower()
-    pw = os.environ.get("OWNER_PASSWORD") or os.environ.get("ZENDPAY_OWNER_PASSWORD")
+    email = (os.environ.get("OWNER_EMAIL") or os.environ.get("INSTANTPAY_OWNER_EMAIL") or "owner@instantpay.local").strip().lower()
+    pw = os.environ.get("OWNER_PASSWORD") or os.environ.get("INSTANTPAY_OWNER_PASSWORD")
     local_generated = False
     if not pw:
         if IS_PG or ON_VERCEL:
-            print("[zendpay] No owner exists. Set OWNER_EMAIL and OWNER_PASSWORD in the environment variables.")
+            print("[instantpay] No owner exists. Set OWNER_EMAIL and OWNER_PASSWORD in the environment variables.")
             return
         pw, local_generated = secrets.token_urlsafe(10), True
     first = random.choice(["Adrian", "Selene", "Marcus", "Ingrid", "Tobias", "Amara", "Dario", "Lucia"])
@@ -226,9 +269,9 @@ def seed_owner(db):
         with open(path, "w") as f:
             f.write(f"Owner login\nEmail: {email}\nPassword: {pw}\nAccount: {acct}  Name: {first} {last}\n")
         os.chmod(path, 0o600)
-        print("[zendpay] Owner created. Credentials saved to owner_credentials.txt")
+        print("[instantpay] Owner created. Credentials saved to owner_credentials.txt")
     else:
-        print(f"[zendpay] Owner account created for {email}")
+        print(f"[instantpay] Owner account created for {email}")
 
 
 def init_db():
@@ -294,9 +337,9 @@ def valid_tz(name):
 
 
 def pick_tz():
-    """Time zone to show times in: where the person is accessing from (browser cookie `zp_tz`),
+    """Time zone to show times in: where the person is accessing from (browser cookie `ip_tz`),
     else the time zone of the country chosen at signup, else UTC."""
-    name = unquote(request.cookies.get("zp_tz", ""))
+    name = unquote(request.cookies.get("ip_tz", ""))
     tz = valid_tz(name)
     if tz:
         return name, tz
@@ -392,7 +435,7 @@ app.jinja_env.globals["csrf_token"] = csrf_token
 
 @app.before_request
 def guard():
-    if request.endpoint == "static":
+    if request.endpoint in ("static", "brand", "healthz", "favicon"):
         return
     if request.method == "POST":
         tok = request.form.get("_csrf") or request.headers.get("X-CSRF")
@@ -421,7 +464,7 @@ def guard():
 def headers(resp):
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["Cache-Control"] = "no-store"
+    resp.headers.setdefault("Cache-Control", "no-store")
     return resp
 
 
@@ -458,7 +501,7 @@ def owner_row():
 def index():
     if g.user:
         return redirect(url_for("owner_home" if g.user["role"] == "owner" else "home"))
-    return redirect(url_for("login"))
+    return render_template("landing.html")  # first visit / not signed in
 
 
 @app.route("/signup", methods=["GET", "POST"])
@@ -539,7 +582,7 @@ def login():
             return redirect(url_for("login"))
         session.clear()
         session["uid"] = u["id"]
-        session.permanent = True
+        session.permanent = bool(request.form.get("remember"))  # "Keep me signed in" = 30 days, else until the browser closes
         get_db().execute("UPDATE users SET last_login=? WHERE id=?", (now(), u["id"]))
         g.user = u
         log("Login", u["email"])
@@ -552,7 +595,7 @@ def login():
 @app.route("/logout", methods=["POST"])
 def logout():
     session.clear()
-    return redirect(url_for("login"))
+    return redirect(url_for("index"))
 
 
 @app.route("/status")
@@ -587,37 +630,112 @@ def home():
     return render_template("home.html", txs=recent_tx(g.user["id"]), nav="home")
 
 
-@app.route("/deposit", methods=["GET", "POST"])
+@app.route("/send")
 @login_required
-def deposit():
+def send_hub():
+    recs = get_db().execute("SELECT * FROM saved_recipients WHERE user_id=? ORDER BY id DESC LIMIT 6",
+                            (g.user["id"],)).fetchall()
+    return render_template("send.html", recs=recs, nav="send")
+
+
+@app.route("/spendings")
+@login_required
+def spendings():
+    month, _cat, _st, rows = tx_filters(g.user["id"], {"month": request.args.get("month", "")})
+    y, m = map(int, month.split("-"))
+    nd = calendar.monthrange(y, m)[1]
+    per_day, by_cat = [0] * nd, {}
+    tin = tout = fees = 0
+    for r in rows:
+        if r["status"] != "Successful":
+            continue
+        if r["direction"] == "out":
+            spent = r["amount"] + r["fee"]
+            tout += spent
+            fees += r["fee"]
+            per_day[local_dt(r["created_at"]).day - 1] += spent
+            label = "To instantPay accounts" if r["category"] == "Transfer to" else "To banks"
+            by_cat[label] = by_cat.get(label, 0) + r["amount"]
+        else:
+            tin += r["amount"]
+    if fees:
+        by_cat["Fees"] = fees
+    top = max(per_day) or 1
+    bars = [{"day": i + 1, "amt": v, "pct": max(4, round(v * 100 / top)) if v else 0} for i, v in enumerate(per_day)]
+    cats = sorted(by_cat.items(), key=lambda kv: -kv[1])
+    return render_template("spendings.html", month=month, tin=tin, tout=tout, bars=bars, cats=cats,
+                           total_cat=sum(by_cat.values()) or 1, nav="spend")
+
+
+@app.route("/notifications")
+@login_required
+def notifications():
+    db = get_db()
+    rows = db.execute("SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 100", (g.user["id"],)).fetchall()
+    db.execute("UPDATE notifications SET is_read=1 WHERE user_id=? AND is_read=0", (g.user["id"],))
+    return render_template("notifications.html", rows=rows, nav="me")
+
+
+# Identity verification is a SIMULATION: only a document *type* is chosen. No document number or image is
+# ever collected, and the page says so. instantPay management reviews the request and replies by notification.
+KYC_DOCS = ["National ID", "Passport", "Driver's licence"]
+
+
+@app.route("/kyc", methods=["GET", "POST"])
+@login_required
+def kyc():
     u, db = g.user, get_db()
     if request.method == "POST":
-        if not can_send(u):
-            flash("Your account is restricted. Deposit requests are unavailable.", "error")
-            return redirect(url_for("deposit"))
-        amt = parse_amount(request.form.get("amount"))
-        if not amt:
-            flash("Enter a valid amount.", "error")
-            return redirect(url_for("deposit"))
-        if db.execute("SELECT COUNT(*) c FROM deposit_requests WHERE user_id=? AND status='pending'",
-                      (u["id"],)).fetchone()["c"] >= 3:
-            flash("You already have 3 pending deposit requests. Please wait for approval.", "error")
-            return redirect(url_for("deposit"))
-        ow = owner_row()
-        db.execute("BEGIN IMMEDIATE")
-        ref = new_ref()
-        t = db.execute("""INSERT INTO transactions(ref,user_id,category,direction,amount,currency,status,cp_name,
-                          cp_account,note,created_at) VALUES(?,?, 'Deposit','in',?,?, 'Pending',?,?, 'Deposit request',?)""",
-                       (ref, u["id"], amt, u["currency"], full_name(ow), ow["account_number"], now()))
-        db.execute("INSERT INTO deposit_requests(user_id,tx_id,amount,currency,created_at) VALUES(?,?,?,?,?)",
-                   (u["id"], t.lastrowid, amt, u["currency"], now()))
-        log("Deposit request", f"{money(amt, u['currency'])} by {u['email']}")
-        db.execute("COMMIT")
-        flash("Deposit request sent." , "ok")
-        return redirect(url_for("tx_detail", ref=ref))
-    pend = db.execute("SELECT * FROM deposit_requests WHERE user_id=? AND status='pending' ORDER BY id DESC",
-                      (u["id"],)).fetchall()
-    return render_template("deposit.html", pend=pend, owner=owner_row(), nav="home")
+        if u["kyc_status"] in ("pending", "verified"):
+            flash("Your identity verification is already " + ("under review." if u["kyc_status"] == "pending" else "complete."), "ok")
+        elif request.form.get("doc") not in KYC_DOCS or not request.form.get("ack"):
+            flash("Choose a document type and tick the confirmation.", "error")
+        else:
+            ref = "KYC-" + "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
+            note = request.form.get("note", "").strip()[:200]
+            db.execute("INSERT INTO kyc_requests(user_id,ref,doc_type,note,created_at) VALUES(?,?,?,?,?)",
+                       (u["id"], ref, request.form["doc"], note, now()))
+            db.execute("UPDATE users SET kyc_status='pending' WHERE id=?", (u["id"],))
+            notify(db, u["id"], "Verification submitted",
+                   f"Reference {ref}. instantPay management will review it and update you here.")
+            log("KYC submitted", f"{u['email']} {ref}")
+            flash("Submitted for review. We'll update you in Notifications.", "ok")
+        return redirect(url_for("kyc"))
+    hist = db.execute("SELECT * FROM kyc_requests WHERE user_id=? ORDER BY id DESC LIMIT 5", (u["id"],)).fetchall()
+    return render_template("kyc.html", hist=hist, docs=KYC_DOCS, nav="me")
+
+
+@app.route("/recipients")
+@login_required
+def recipients():
+    rows = get_db().execute("SELECT * FROM saved_recipients WHERE user_id=? ORDER BY id DESC", (g.user["id"],)).fetchall()
+    return render_template("recipients.html", rows=rows, nav="me")
+
+
+@app.route("/recipients/add", methods=["POST"])
+@login_required
+def recipient_add():
+    db, u = get_db(), g.user
+    t = db.execute("SELECT * FROM transactions WHERE ref=? AND user_id=? AND direction='out'",
+                   (request.form.get("ref", ""), u["id"])).fetchone()
+    if not t or t["category"] not in ("Transfer to", "Bank Transfer"):
+        abort(404)
+    kind = "bank" if t["category"] == "Bank Transfer" else "internal"
+    try:
+        db.execute("INSERT INTO saved_recipients(user_id,kind,name,account_number,bank_name,created_at) VALUES(?,?,?,?,?,?)",
+                   (u["id"], kind, t["cp_name"], t["cp_account"], t["cp_bank"] or "", now()))
+        flash("Recipient saved.", "ok")
+    except INTEGRITY_ERRORS:
+        flash("Already in your saved recipients.", "ok")
+    return redirect(url_for("tx_detail", ref=t["ref"]))
+
+
+@app.route("/recipients/<int:rid>/delete", methods=["POST"])
+@login_required
+def recipient_delete(rid):
+    get_db().execute("DELETE FROM saved_recipients WHERE id=? AND user_id=?", (rid, g.user["id"]))
+    flash("Recipient removed.", "ok")
+    return redirect(url_for("recipients"))
 
 
 @app.route("/api/lookup")
@@ -726,6 +844,7 @@ def transfer():
         db.execute("""INSERT INTO transactions(ref,user_id,category,direction,amount,fee,currency,status,cp_name,cp_account,note,created_at)
                       VALUES(?,?, 'Transfer from','in',?,0,?, 'Successful',?,?,?,?)""",
                    (ref, rcv["id"], got, rcv["currency"], full_name(u), u["account_number"], note, t))
+        notify(db, rcv["id"], "Money received", f"{money(got, rcv['currency'])} from {full_name(u)}")
         log("Transfer", f"{money(amt, u['currency'])} {u['account_number']} -> {rcv['account_number']} fee {money(fee, u['currency'])}")
         db.execute("COMMIT")
         return redirect(url_for("tx_detail", ref=ref))
@@ -815,29 +934,40 @@ def tx_download():
     month, cat, st, rows = tx_filters(g.user["id"], request.args)
     out = io.StringIO()
     w = csv.writer(out)
-    w.writerow(["ZENDPAY SIMULATION - virtual funds only. Not a bank statement."])
+    w.writerow(["INSTANTPAY SIMULATION - virtual funds only. Not a bank statement."])
     w.writerow(["Account", g.user["account_number"], full_name(g.user), g.user["currency"], month, f"Times in {g.tz_name}"])
     w.writerow(["Date", "Reference", "Category", "Counterparty", "Account", "Direction", "Amount", "Fee", "Currency", "Status"])
     for r in rows:
         w.writerow([plain_dfull(r["created_at"]), r["ref"], r["category"], r["cp_name"], r["cp_account"],
                     r["direction"], f"{r['amount'] / 100:.2f}", f"{r['fee'] / 100:.2f}", r["currency"], r["status"]])
     return Response(out.getvalue(), mimetype="text/csv",
-                    headers={"Content-Disposition": f"attachment; filename=zendpay-{month}.csv"})
+                    headers={"Content-Disposition": f"attachment; filename=instantpay-{month}.csv"})
 
 
 @app.route("/tx/<ref>")
 @login_required
 def tx_detail(ref):
-    t = get_db().execute("SELECT * FROM transactions WHERE ref=? AND user_id=?", (ref, g.user["id"])).fetchone()
+    db = get_db()
+    t = db.execute("SELECT * FROM transactions WHERE ref=? AND user_id=?", (ref, g.user["id"])).fetchone()
     if not t:
         abort(404)
-    return render_template("tx_detail.html", t=t, nav="tx")
+    can_save = saved = False
+    if t["direction"] == "out" and t["category"] in ("Transfer to", "Bank Transfer"):
+        can_save = True
+        saved = bool(db.execute("SELECT 1 FROM saved_recipients WHERE user_id=? AND account_number=? AND bank_name=?",
+                                (g.user["id"], t["cp_account"], t["cp_bank"] or "")).fetchone())
+    return render_template("tx_detail.html", t=t, can_save=can_save, saved=saved, nav="tx")
 
 
 @app.route("/me")
 @login_required
 def me():
-    return render_template("me.html", nav="me")
+    db, uid = get_db(), g.user["id"]
+    stats = {
+        "tx": db.execute("SELECT COUNT(*) c FROM transactions WHERE user_id=?", (uid,)).fetchone()["c"],
+        "recipients": db.execute("SELECT COUNT(*) c FROM saved_recipients WHERE user_id=?", (uid,)).fetchone()["c"],
+    }
+    return render_template("me.html", stats=stats, nav="me")
 
 
 @app.route("/settings")
@@ -850,6 +980,23 @@ def settings():
 @login_required
 def profile():
     return render_template("profile.html", nav="me")
+
+
+@app.route("/settings/edit", methods=["GET", "POST"])
+@login_required
+def edit_profile():
+    if request.method == "POST":
+        country = request.form.get("country", "")
+        c = next((x for x in COUNTRIES if x["name"] == country), None)
+        phone = re.sub(r"\D", "", request.form.get("phone", ""))
+        if not c or not 6 <= len(phone) <= 14:
+            flash("Choose your country and enter a valid phone number.", "error")
+            return redirect(url_for("edit_profile"))
+        get_db().execute("UPDATE users SET country=?, dial=?, phone=? WHERE id=?", (country, c["dial"], phone, g.user["id"]))
+        log("Profile updated", g.user["email"])
+        flash("Profile updated.", "ok")
+        return redirect(url_for("profile"))
+    return render_template("edit_profile.html", countries=COUNTRIES, nav="me")
 
 
 @app.route("/settings/theme")
@@ -912,14 +1059,12 @@ def owner_home():
     stats = {
         "customers": db.execute("SELECT COUNT(*) c FROM users WHERE role='user' AND status NOT IN ('deleted','rejected')").fetchone()["c"],
         "verify": db.execute("SELECT COUNT(*) c FROM users WHERE status='pending'").fetchone()["c"],
-        "deposits": db.execute("SELECT COUNT(*) c FROM deposit_requests WHERE status='pending'").fetchone()["c"],
+        "kyc": db.execute("SELECT COUNT(*) c FROM kyc_requests WHERE status='pending'").fetchone()["c"],
         "banks": db.execute("SELECT COUNT(*) c FROM bank_accounts WHERE active=1").fetchone()["c"],
     }
     fees = db.execute("SELECT currency, CAST(SUM(fee) AS BIGINT) f FROM transactions WHERE direction='out' AND status='Successful' AND fee>0 GROUP BY currency").fetchall()
     pend_users = db.execute("SELECT * FROM users WHERE status='pending' ORDER BY id").fetchall()
-    pend_dep = db.execute("""SELECT d.*, u.first_name, u.surname, u.account_number FROM deposit_requests d
-                             JOIN users u ON u.id=d.user_id WHERE d.status='pending' ORDER BY d.id""").fetchall()
-    return render_template("owner_home.html", stats=stats, fees=fees, pend_users=pend_users, pend_dep=pend_dep, onav="home")
+    return render_template("owner_home.html", stats=stats, fees=fees, pend_users=pend_users, onav="home")
 
 
 @app.route("/owner/verify/<int:uid>", methods=["POST"])
@@ -931,6 +1076,7 @@ def owner_verify(uid):
         abort(404)
     if request.form.get("decision") == "approve":
         db.execute("UPDATE users SET status='active', decided_at=? WHERE id=?", (now(), uid))
+        notify(db, uid, "Welcome to instantPay", "Your account has been approved. You can now send money to other instantPay accounts.")
         log("Account approved", u["email"])
         flash(f"{full_name(u)} approved.", "ok")
     else:
@@ -940,46 +1086,52 @@ def owner_verify(uid):
     return redirect(request.referrer or url_for("owner_home"))
 
 
-@app.route("/owner/deposits")
+@app.route("/owner/kyc")
 @owner_required
-def owner_deposits():
-    rows = get_db().execute("""SELECT d.*, u.first_name, u.surname, u.account_number FROM deposit_requests d
-                               JOIN users u ON u.id=d.user_id ORDER BY d.id DESC LIMIT 200""").fetchall()
-    return render_template("owner_deposits.html", rows=rows, onav="dep")
+def owner_kyc():
+    rows = get_db().execute("""SELECT k.*, u.first_name, u.surname, u.email, u.account_number, u.country
+                               FROM kyc_requests k JOIN users u ON u.id=k.user_id
+                               ORDER BY CASE WHEN k.status='pending' THEN 0 ELSE 1 END, k.id DESC LIMIT 200""").fetchall()
+    return render_template("owner_kyc.html", rows=rows, onav="kyc")
 
 
-@app.route("/owner/deposits/<int:did>", methods=["POST"])
+@app.route("/owner/kyc/<int:kid>", methods=["POST"])
 @owner_required
-def owner_deposit_decide(did):
-    db, ow = get_db(), g.user
+def owner_kyc_decide(kid):
+    db = get_db()
     db.execute("BEGIN IMMEDIATE")
-    d = db.execute("SELECT * FROM deposit_requests WHERE id=? AND status='pending' FOR UPDATE", (did,)).fetchone()
-    if not d:
+    k = db.execute("SELECT * FROM kyc_requests WHERE id=? AND status='pending' FOR UPDATE", (kid,)).fetchone()
+    if not k:
         db.execute("ROLLBACK")
         abort(404)
-    u = db.execute("SELECT * FROM users WHERE id=?", (d["user_id"],)).fetchone()
-    if request.form.get("decision") == "approve":
-        if u["status"] not in ("active", "restricted"):
-            db.execute("ROLLBACK")
-            flash("That account is not active, so it can't be funded.", "error")
-            return redirect(url_for("owner_deposits"))
-        t = now()
-        db.execute("UPDATE users SET balance=balance+? WHERE id=?", (d["amount"], u["id"]))
-        db.execute("UPDATE deposit_requests SET status='approved', decided_at=? WHERE id=?", (t, did))
-        db.execute("UPDATE transactions SET status='Successful', created_at=? WHERE id=?", (t, d["tx_id"]))
-        ref = db.execute("SELECT ref FROM transactions WHERE id=?", (d["tx_id"],)).fetchone()["ref"]
-        db.execute("""INSERT INTO transactions(ref,user_id,category,direction,amount,currency,status,cp_name,cp_account,note,created_at)
-                      VALUES(?,?, 'Deposit','out',?,?, 'Successful',?,?, 'Deposit to customer',?)""",
-                   (ref, ow["id"], d["amount"], d["currency"], full_name(u), u["account_number"], t))
-        log("Deposit approved", f"{money(d['amount'], d['currency'])} to {u['account_number']}")
-        flash("Deposit approved and credited.", "ok")
+    ok = request.form.get("decision") == "approve"
+    msg = request.form.get("message", "").strip()[:300]
+    db.execute("UPDATE kyc_requests SET status=?, review_note=?, decided_at=? WHERE id=?",
+               ("approved" if ok else "declined", msg, now(), kid))
+    db.execute("UPDATE users SET kyc_status=? WHERE id=?", ("verified" if ok else "declined", k["user_id"]))
+    if ok:
+        notify(db, k["user_id"], "Identity verification approved", msg or f"Reference {k['ref']} has been verified. Thank you.")
     else:
-        db.execute("UPDATE deposit_requests SET status='declined', decided_at=? WHERE id=?", (now(), did))
-        db.execute("UPDATE transactions SET status='Failed' WHERE id=?", (d["tx_id"],))
-        log("Deposit declined", f"{money(d['amount'], d['currency'])} for {u['account_number']}")
-        flash("Deposit declined.", "ok")
+        notify(db, k["user_id"], "Identity verification declined", msg or f"Reference {k['ref']} could not be verified. You can submit again from Profile.")
+    log("KYC approved" if ok else "KYC declined", k["ref"])
     db.execute("COMMIT")
-    return redirect(request.referrer or url_for("owner_deposits"))
+    flash("Verification " + ("approved" if ok else "declined") + " and the customer was notified.", "ok")
+    return redirect(request.referrer or url_for("owner_kyc"))
+
+
+@app.route("/owner/notify", methods=["POST"])
+@owner_required
+def owner_notify():
+    title = " ".join(request.form.get("title", "").split())[:120]
+    body = request.form.get("body", "").strip()[:500]
+    if not title:
+        flash("Give the message a title.", "error")
+    else:
+        get_db().execute("INSERT INTO notifications(user_id,title,body,created_at) "
+                         "SELECT id,?,?,? FROM users WHERE role='user' AND status IN ('active','restricted')", (title, body, now()))
+        log("Broadcast message", title)
+        flash("Message sent to all active customers.", "ok")
+    return redirect(request.referrer or url_for("owner_home"))
 
 
 @app.route("/owner/customers")
@@ -1008,7 +1160,8 @@ def owner_customer(uid):
     txs = db.execute("SELECT * FROM transactions WHERE user_id=? ORDER BY id DESC LIMIT 100", (uid,)).fetchall()
     acts = db.execute("SELECT * FROM activity WHERE detail LIKE ? ORDER BY id DESC LIMIT 30",
                       (f"%{u['email']}%",)).fetchall()
-    return render_template("owner_customer.html", u=u, txs=txs, acts=acts, onav="cust")
+    kycs = db.execute("SELECT * FROM kyc_requests WHERE user_id=? ORDER BY id DESC LIMIT 5", (uid,)).fetchall()
+    return render_template("owner_customer.html", u=u, txs=txs, acts=acts, kycs=kycs, onav="cust")
 
 
 @app.route("/owner/customers/<int:uid>/action", methods=["POST"])
@@ -1036,9 +1189,18 @@ def owner_customer_action(uid):
             db.execute("""INSERT INTO transactions(ref,user_id,category,direction,amount,currency,status,cp_name,cp_account,note,created_at)
                           VALUES(?,?, 'Deposit','out',?,?, 'Successful',?,?,?,?)""",
                        (ref, ow["id"], amt, u["currency"], full_name(u), u["account_number"], note, t))
+            notify(db, uid, "Account credited", f"{money(amt, u['currency'])} was added to your account by instantPay management.")
             log("Funded account", f"{money(amt, u['currency'])} to {u['account_number']} ({u['email']})")
             db.execute("COMMIT")
             flash(f"Funded {money(amt, u['currency'])}.", "ok")
+    elif act == "message":
+        title = " ".join(request.form.get("title", "").split())[:120]
+        if not title:
+            flash("Give the message a title.", "error")
+        else:
+            notify(db, uid, title, request.form.get("body", "").strip())
+            log("Message sent", f"{u['email']}: {title}")
+            flash("Notification sent.", "ok")
     elif act in ("restrict", "unrestrict", "suspend", "unsuspend", "delete"):
         new = {"restrict": "restricted", "unrestrict": "active", "suspend": "suspended",
                "unsuspend": "active", "delete": "deleted"}[act]
@@ -1046,6 +1208,11 @@ def owner_customer_action(uid):
             flash("Approve this account first.", "error")
         else:
             db.execute("UPDATE users SET status=? WHERE id=?", (new, uid))
+            text = {"restricted": ("Account restricted", "Your account is restricted: you can view and receive money but not send. Please contact instantPay support."),
+                    "active": ("Account active", "Your account is fully active."),
+                    "suspended": ("Account suspended", "Your account has been suspended. Please contact instantPay support.")}.get(new)
+            if text:
+                notify(db, uid, *text)
             log(f"Account {new}", u["email"])
             flash(f"Account is now {new}.", "ok")
             if act == "delete":
@@ -1141,33 +1308,170 @@ def owner_activity():
     return render_template("owner_activity.html", rows=rows, onav="act")
 
 
+def save_brand(kind, limit_kb):
+    """Store an uploaded logo/favicon in the database (Vercel's disk is read-only). Returns an error string or None."""
+    f = request.files.get("file")
+    data = f.read(limit_kb * 1024 + 1) if f else b""
+    if not data:
+        return "Choose an image file first."
+    if len(data) > limit_kb * 1024:
+        return f"That file is too large (max {limit_kb} KB)."
+    ct = sniff_image(data)
+    if not ct:
+        return "Use a PNG, JPG, WEBP, GIF or ICO image."
+    db = get_db()
+    db.execute("DELETE FROM site_assets WHERE name=?", (kind,))
+    db.execute("INSERT INTO site_assets(name,content_type,data_b64,updated_at) VALUES(?,?,?,?)",
+               (kind, ct, base64.b64encode(data).decode(), now()))
+    return None
+
+
 @app.route("/owner/settings", methods=["GET", "POST"])
 @owner_required
 def owner_settings():
     if request.method == "POST":
-        u, new = g.user, request.form.get("new", "")
-        if not check_password_hash(u["password_hash"], request.form.get("current", "")):
-            flash("Current password is incorrect.", "error")
-        elif len(new) < 8 or new != request.form.get("confirm"):
-            flash("New password must be 8+ characters and match the confirmation.", "error")
+        act = request.form.get("action", "password")
+        if act in ("logo", "favicon"):
+            err = save_brand(act, 500 if act == "logo" else 150)
+            if err:
+                flash(err, "error")
+            else:
+                log(f"Branding: {act} updated")
+                flash(("Logo" if act == "logo" else "Favicon") + " updated.", "ok")
+        elif act in ("reset_logo", "reset_favicon"):
+            get_db().execute("DELETE FROM site_assets WHERE name=?", (act.split("_", 1)[1],))
+            log(f"Branding: {act}")
+            flash("Back to the default.", "ok")
         else:
-            get_db().execute("UPDATE users SET password_hash=? WHERE id=?", (generate_password_hash(new), u["id"]))
-            log("Owner password changed")
-            flash("Password updated.", "ok")
+            u, new = g.user, request.form.get("new", "")
+            if not check_password_hash(u["password_hash"], request.form.get("current", "")):
+                flash("Current password is incorrect.", "error")
+            elif len(new) < 8 or new != request.form.get("confirm"):
+                flash("New password must be 8+ characters and match the confirmation.", "error")
+            else:
+                get_db().execute("UPDATE users SET password_hash=? WHERE id=?", (generate_password_hash(new), u["id"]))
+                log("Management password changed")
+                flash("Password updated.", "ok")
         return redirect(url_for("owner_settings"))
     return render_template("owner_settings.html", onav="set")
 
 
+ICONS = {
+    "home": '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+    "list": '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
+    "send": '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>',
+    "chart": '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
+    "user": '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
+    "users": '<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2.4.6 4 2.2 4 5.2"/>',
+    "bell": '<path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
+    "eye": '<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>',
+    "eye-off": '<path d="M17.9 17.9A10.9 10.9 0 0 1 12 19c-7 0-11-7-11-7a19.8 19.8 0 0 1 5.1-5.9M9.9 5.1A10.7 10.7 0 0 1 12 5c7 0 11 7 11 7a19.7 19.7 0 0 1-3.2 4.2"/><path d="M1 1l22 22"/>',
+    "copy": '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
+    "bank": '<path d="M3 10 12 4l9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18"/>',
+    "shield": '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+    "check": '<path d="M20 6 9 17l-5-5"/>',
+    "up-right": '<path d="M7 17 17 7M8 7h9v9"/>',
+    "down-left": '<path d="M17 7 7 17M16 17H7V8"/>',
+    "id": '<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8.5" cy="11" r="2"/><path d="M5.5 16c.5-1.5 1.7-2 3-2s2.5.5 3 2M14 10h5M14 14h4"/>',
+    "edit": '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+    "gear": '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>',
+    "logout": '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/>',
+    "lock": '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    "key": '<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 9.2-9.2M16 7l3 3"/>',
+    "moon": '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+    "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+    "chev": '<path d="m9 6 6 6-6 6"/>',
+    "back": '<path d="m15 6-6 6 6 6"/>',
+    "plus": '<path d="M12 5v14M5 12h14"/>',
+    "bolt": '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+    "trash": '<path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6"/>',
+    "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    "arrow": '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    "image": '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m21 15-5-5L5 21"/>',
+}
+
+
+def icon(name, size=20):
+    return Markup(f'<svg class="ic i-{name}" viewBox="0 0 24 24" width="{size}" height="{size}" fill="none" '
+                  f'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" '
+                  f'aria-hidden="true">{ICONS[name]}</svg>')
+
+
+app.jinja_env.globals["icon"] = icon
+
+
+@app.context_processor
+def inject_common():
+    """Per-page extras: custom logo/favicon timestamps and the unread notification count."""
+    ctx = {"unread": 0, "brand": {"logo": None, "favicon": None}}
+    try:
+        db = get_db()
+        for r in db.execute("SELECT name, updated_at FROM site_assets").fetchall():
+            ctx["brand"][r["name"]] = r["updated_at"]
+        u = g.get("user")
+        if u and u["role"] != "owner":
+            ctx["unread"] = db.execute("SELECT COUNT(*) c FROM notifications WHERE user_id=? AND is_read=0",
+                                       (u["id"],)).fetchone()["c"]
+    except Exception:
+        pass
+    return ctx
+
+
+@app.route("/brand/<kind>")
+def brand(kind):
+    if kind not in ("logo", "favicon"):
+        abort(404)
+    r = get_db().execute("SELECT content_type, data_b64 FROM site_assets WHERE name=?", (kind,)).fetchone()
+    if not r:
+        abort(404)
+    resp = Response(base64.b64decode(r["data_b64"]), mimetype=r["content_type"])
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
+DEFAULT_FAVICON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#e11d48"/>'
+                   '<path d="M18 5 8 18h7l-1 9 10-13h-7z" fill="#fff"/></svg>')
+
+
+@app.route("/favicon.ico")
+def favicon():
+    try:
+        if get_db().execute("SELECT 1 FROM site_assets WHERE name='favicon'").fetchone():
+            return redirect(url_for("brand", kind="favicon"))
+    except Exception:
+        pass
+    resp = Response(DEFAULT_FAVICON, mimetype="image/svg+xml")
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
+@app.route("/healthz")
+def healthz():
+    """Open /healthz to check the database connection without exposing any detail."""
+    try:
+        get_db().execute("SELECT 1").fetchone()
+        return jsonify(ok=True)
+    except Exception:
+        return jsonify(ok=False, error="database unreachable"), 503
+
+
 @app.errorhandler(400)
 @app.errorhandler(404)
+@app.errorhandler(413)
+@app.errorhandler(500)
 def err_page(e):
-    return render_template("error.html", e=e), e.code
+    code = getattr(e, "code", 500) or 500
+    msg = {400: getattr(e, "description", "Bad request."), 404: "We couldn't find that page.",
+           413: "That file is too large (the limit is 1 MB).",
+           500: "Something went wrong on our side. Please try again in a moment."}.get(code, "Something went wrong.")
+    return render_template("error.html", code=code, msg=msg), code
 
 
 try:
     init_db()
 except Exception as exc:  # don't crash every request if the DB is briefly unreachable at cold start
-    print(f"[zendpay] init_db failed: {exc}")
+    print(f"[instantpay] init_db failed: {exc}")
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False)

@@ -1,10 +1,10 @@
 {% extends "auth_base.html" %}
-{% block title %}Account under verification · Zendpay{% endblock %}
+{% block title %}Account under verification · instantPay{% endblock %}
 {% block content %}
 <div class="status-card">
-  <div class="pulse">⏳</div>
+  <div class="pulse">{{ icon('clock', 34) }}</div>
   <h1>Account under verification</h1>
-  <p class="sub">Thanks, {{ g.user['first_name'] }}. Your Zendpay account has been submitted and is waiting for approval from the account owner.</p>
+  <p class="sub">Thanks, {{ g.user['first_name'] }}. Your instantPay account has been submitted and is waiting for approval from instantPay management.</p>
   <ol class="steps">
     <li class="done">Application submitted</li>
     <li class="now">Under verification</li>

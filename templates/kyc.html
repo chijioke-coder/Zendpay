@@ -1,0 +1,21 @@
+{% extends "user_base.html" %}
+{% block title %}Identity verification · instantPay{% endblock %}
+{# KYC is a SIMULATION: only a document TYPE is chosen. No ID numbers or images are collected. #}
+{% block header %}{% set back=url_for('me') %}{% set title='Identity verification' %}{% include "_back.html" %}{% endblock %}
+{% block content %}
+{% set ks = g.user['kyc_status'] %}
+<section class="card"><div class="row"><span class="muted">Status</span><span class="pill {{ 'verified' if ks=='verified' else ('pending' if ks=='pending' else ('declined' if ks=='declined' else 'none')) }}">{{ {'none':'Not verified','pending':'Under review','verified':'Verified','declined':'Declined'}[ks] }}</span></div></section>
+<div class="notice">{{ icon('info',20) }}<div><p><b>This is a simulation.</b> instantPay is a practice environment, not a bank. Verification here is a demonstration of how such a step works.</p>
+<p>Do <b>not</b> enter or upload real ID numbers, photos or documents. Only the type of document you would use is recorded, together with the details already on your profile. instantPay management reviews it and replies in Notifications.</p></div></div>
+{% if ks in ('none','declined') %}
+<form method="post" class="card stack" style="margin-top:14px"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <h3>Your details</h3>
+  <div class="card slim" style="margin:0"><div class="row"><span class="muted">Full name</span><b>{{ full_name(g.user) }}</b></div><div class="row"><span class="muted">Email</span><b>{{ g.user['email'] }}</b></div><div class="row"><span class="muted">Country</span><b>{{ g.user['country'] }}</b></div><div class="row"><span class="muted">Phone</span><b>+{{ g.user['dial'] }}{{ g.user['phone'] }}</b></div></div>
+  <label class="field sel"><small>DOCUMENT TYPE</small><select name="doc" required>{% for d in docs %}<option>{{ d }}</option>{% endfor %}</select></label>
+  <label class="field"><small>NOTE TO MANAGEMENT (OPTIONAL)</small><textarea name="note" maxlength="200"></textarea></label>
+  <label class="check"><input type="checkbox" name="ack" required> <span>I understand this is a simulation, I have not entered any real identity information, and my details above may be shown to instantPay management.</span></label>
+  <button class="btn primary">Submit for review</button>
+</form>
+{% endif %}
+{% if hist %}<section class="card" style="margin-top:14px"><h3>History</h3>{% for k in hist %}<div class="row"><span>{{ k['ref'] }}<br><small class="muted">{{ k['doc_type'] }} · {{ k['created_at']|dt }}</small></span><span class="pill {{ k['status'] }}">{{ k['status'] }}</span></div>{% endfor %}</section>{% endif %}
+{% endblock %}

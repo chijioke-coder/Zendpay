@@ -1,0 +1,9 @@
+{% extends "user_base.html" %}
+{% block title %}Notifications · instantPay{% endblock %}
+{% block header %}{% set back=url_for('home') %}{% set title='Notifications' %}{% include "_back.html" %}{% endblock %}
+{% block content %}
+<section class="card">
+{% for n in rows %}<div class="notif {{ 'unread' if not n['is_read'] }}"><span class="ico-box">{{ icon('bell',18) }}</span><div><div class="t">{{ n['title'] }}</div>{% if n['body'] %}<p>{{ n['body'] }}</p>{% endif %}<small>{{ n['created_at']|dt }}</small></div></div>
+{% else %}<p class="muted center pad">Nothing yet. Updates from instantPay management will appear here.</p>{% endfor %}
+</section>
+{% endblock %}
