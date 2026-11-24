@@ -1,0 +1,10 @@
+{% extends "auth_base.html" %}
+{% block title %}Enter code · instantPay{% endblock %}
+{% block content %}
+<h1>Check your email</h1>
+<p class="sub">Enter the 6-digit code sent to <b>{{ email }}</b>. It may take a minute; check spam too.</p>
+<form method="post" class="stack"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <label class="field"><small>6-DIGIT CODE</small><input name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="123456" required></label>
+  <button class="btn primary">Verify code</button></form>
+<p class="center muted"><a href="{{ url_for('forgot') }}">Send a new code</a> · <a href="{{ url_for('login') }}">Sign in</a></p>
+{% endblock %}

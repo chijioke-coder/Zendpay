@@ -1,0 +1,10 @@
+{% extends "auth_base.html" %}
+{% block title %}New password · instantPay{% endblock %}
+{% block content %}
+<h1>Choose a new password</h1>
+<p class="sub">At least 8 characters, with letters and numbers.</p>
+<form method="post" class="stack"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <label class="field pw"><input type="password" name="new" placeholder="New password" required autocomplete="new-password"><button type="button" class="eye" data-eye aria-label="Show password">{{ icon('eye',20) }}{{ icon('eye-off',20) }}</button></label>
+  <label class="field pw"><input type="password" name="confirm" placeholder="Confirm new password" required autocomplete="new-password"><button type="button" class="eye" data-eye aria-label="Show password">{{ icon('eye',20) }}{{ icon('eye-off',20) }}</button></label>
+  <button class="btn primary">Update password</button></form>
+{% endblock %}

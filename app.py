@@ -10,6 +10,9 @@ import re
 import secrets
 import sqlite3
 import time
+import json
+import urllib.request
+import urllib.error
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, ROUND_CEILING
@@ -590,6 +593,139 @@ def login():
     if g.user:
         return redirect(url_for("index"))
     return render_template("login.html")
+
+
+# ------------------------------------------------------------------ forgotten password
+# The code email is sent by SUPABASE (its Auth email sender). We ask Supabase to email a 6-digit code to the
+# address, then check the code with Supabase. Nothing about the account itself lives in Supabase Auth.
+# Needs SUPABASE_URL and SUPABASE_ANON_KEY. Without them, local (SQLite) runs print the code in the console instead.
+SUPABASE_URL = (os.environ.get("SUPABASE_URL") or os.environ.get("NEXT_PUBLIC_SUPABASE_URL") or
+                os.environ.get("VITE_SUPABASE_URL") or "").rstrip("/")
+SUPABASE_KEY = (os.environ.get("SUPABASE_ANON_KEY") or os.environ.get("NEXT_PUBLIC_SUPABASE_ANON_KEY") or
+                os.environ.get("VITE_SUPABASE_ANON_KEY") or os.environ.get("SUPABASE_PUBLISHABLE_KEY") or "")
+
+
+def supabase_call(path, payload):
+    """POST to Supabase Auth. Returns (http_status, parsed_json_or_{}). Status 0 = could not reach it."""
+    req = urllib.request.Request(SUPABASE_URL + path, data=json.dumps(payload).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "apikey": SUPABASE_KEY})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            body = r.read()
+            return r.status, (json.loads(body) if body else {})
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except Exception:
+            return e.code, {}
+    except Exception:
+        return 0, {}
+
+
+def reset_mail_ready():
+    return bool(SUPABASE_URL and SUPABASE_KEY) or not IS_PG
+
+
+def send_reset_code(email):
+    """Returns None on success, or a message to show the person."""
+    if SUPABASE_URL and SUPABASE_KEY:
+        st, body = supabase_call("/auth/v1/otp", {"email": email, "create_user": True})
+        if st == 429 or (body.get("error_code") == "over_email_send_rate_limit") or "security purposes" in str(body.get("msg", "")):
+            return "Please wait a minute before asking for another code."
+        if st != 200:
+            return "We couldn't send the email right now. Try again shortly."
+        return None
+    if IS_PG:
+        return "Password reset by email is not set up yet."
+    code = f"{secrets.randbelow(10**6):06d}"  # local development only
+    session["fp_dev"] = generate_password_hash(code)
+    print(f"[instantpay] DEV reset code for {email}: {code}")
+    return None
+
+
+def check_reset_code(email, code):
+    if SUPABASE_URL and SUPABASE_KEY:
+        for kind in ("email", "signup", "magiclink"):
+            st, _ = supabase_call("/auth/v1/verify", {"type": kind, "email": email, "token": code})
+            if st == 200:
+                return True
+        return False
+    return bool(session.get("fp_dev")) and check_password_hash(session["fp_dev"], code)
+
+
+@app.route("/forgot", methods=["GET", "POST"])
+def forgot():
+    if g.user:
+        return redirect(url_for("index"))
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            flash("Enter a valid email address.", "error")
+            return redirect(url_for("forgot"))
+        k1, k2 = f"fp:{client_ip()}", f"fpe:{email}"
+        if throttled(k1, 8, 900) or throttled(k2, 3, 900):
+            flash("Too many requests. Try again in a few minutes.", "error")
+            return redirect(url_for("forgot"))
+        hit(k1)
+        hit(k2)
+        u = get_db().execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        session.pop("fp_ok", None)
+        session["fp_email"] = email
+        if u and u["role"] != "owner" and u["status"] not in ("deleted", "rejected"):
+            err = send_reset_code(email)
+            if err:
+                flash(err, "error")
+                return redirect(url_for("forgot"))
+            log("Password reset requested", email)
+        flash("If that email has an account, we've sent a 6-digit code. It expires in a few minutes.", "ok")
+        return redirect(url_for("forgot_code"))
+    return render_template("forgot.html")
+
+
+@app.route("/forgot/code", methods=["GET", "POST"])
+def forgot_code():
+    email = session.get("fp_email")
+    if not email:
+        return redirect(url_for("forgot"))
+    if request.method == "POST":
+        code = re.sub(r"\D", "", request.form.get("code", ""))
+        key = f"fpv:{email}"
+        if throttled(key, 5, 900):
+            flash("Too many wrong codes. Request a new code in a few minutes.", "error")
+            return redirect(url_for("forgot"))
+        u = get_db().execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        if len(code) == 6 and u and u["role"] != "owner" and u["status"] not in ("deleted", "rejected") \
+                and check_reset_code(email, code):
+            session["fp_ok"] = [email, int(time.time())]
+            return redirect(url_for("forgot_new"))
+        hit(key)
+        flash("That code is wrong or has expired.", "error")
+        return redirect(url_for("forgot_code"))
+    return render_template("forgot_code.html", email=email)
+
+
+@app.route("/forgot/new", methods=["GET", "POST"])
+def forgot_new():
+    ok = session.get("fp_ok")
+    if not ok or time.time() - ok[1] > 900:
+        session.pop("fp_ok", None)
+        flash("Start again to reset your password.", "error")
+        return redirect(url_for("forgot"))
+    if request.method == "POST":
+        new = request.form.get("new", "")
+        if len(new) < 8 or not re.search(r"[A-Za-z]", new) or not re.search(r"\d", new) or new != request.form.get("confirm"):
+            flash("Password must be at least 8 characters with letters and numbers, and match the confirmation.", "error")
+            return redirect(url_for("forgot_new"))
+        db = get_db()
+        u = db.execute("SELECT * FROM users WHERE email=?", (ok[0],)).fetchone()
+        if u and u["role"] != "owner":
+            db.execute("UPDATE users SET password_hash=? WHERE id=?", (generate_password_hash(new), u["id"]))
+            notify(db, u["id"], "Password changed", "Your password was reset. If this wasn't you, contact instantPay management.")
+            log("Password reset", u["email"])
+        session.clear()
+        flash("Password updated. Sign in with your new password.", "ok")
+        return redirect(url_for("login"))
+    return render_template("forgot_new.html")
 
 
 @app.route("/logout", methods=["POST"])

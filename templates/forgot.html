@@ -1,0 +1,10 @@
+{% extends "auth_base.html" %}
+{% block title %}Forgot password · instantPay{% endblock %}
+{% block content %}
+<h1>Forgot your password?</h1>
+<p class="sub">Enter your email and we'll send you a 6-digit code to reset it.</p>
+<form method="post" class="stack"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <label class="field"><input type="email" name="email" placeholder="Email address" required autocomplete="email"></label>
+  <button class="btn primary">Send code</button></form>
+<p class="center muted"><a href="{{ url_for('login') }}">Back to sign in</a></p>
+{% endblock %}

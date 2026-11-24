@@ -1,0 +1,9 @@
+<!-- Paste this into BOTH Supabase templates: Authentication > Emails > "Confirm signup" and "Magic link".
+     Set the Subject of both to:  Your instantPay verification code -->
+<div style="font-family:Arial,Helvetica,sans-serif;max-width:440px;margin:0 auto;padding:28px;color:#1f1418">
+  <div style="font-size:22px;font-weight:800;letter-spacing:-.5px">instant<span style="color:#e11d48">Pay</span></div>
+  <h2 style="margin:22px 0 8px;font-size:20px">Your verification code</h2>
+  <p style="margin:0 0 18px;color:#6b5a60">Use this code to reset your instantPay password. It expires in a few minutes.</p>
+  <div style="font-size:34px;font-weight:800;letter-spacing:8px;background:#ffe8ed;color:#be123c;border-radius:14px;padding:16px;text-align:center">{{ .Token }}</div>
+  <p style="margin:18px 0 0;color:#6b5a60;font-size:13px">If you didn't ask for this, you can ignore this email. Never share this code with anyone.</p>
+</div>
