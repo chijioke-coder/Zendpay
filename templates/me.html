@@ -9,7 +9,7 @@
 <div class="stats"><div><span>Transactions</span><b>{{ stats.tx }}</b></div><div><span>Recipients</span><b>{{ stats.recipients }}</b></div></div>
 <section class="card menu">
   <a href="{{ url_for('notifications') }}"><i>{{ icon('bell',20) }}</i>Notifications<span class="go">{% if unread %}<span class="badge">{{ unread }}</span>{% endif %}{{ icon('chev',18) }}</span></a>
-  <a href="{{ url_for('kyc') }}"><i>{{ icon('id',20) }}</i>Identity verification<span class="go"><span class="pill {{ {'none':'none','pending':'pending','verified':'verified','declined':'declined'}[g.user['kyc_status']] }}">{{ {'none':'Not verified','pending':'Under review','verified':'Verified','declined':'Declined'}[g.user['kyc_status']] }}</span>{{ icon('chev',18) }}</span></a>
+  {% if g.user['kyc_lobby_enabled'] %}<a href="{{ url_for('kyc') }}"><i>{{ icon('id',20) }}</i>Identity verification<span class="go"><span class="pill {{ {'none':'none','pending':'pending','verified':'verified','declined':'declined'}[g.user['kyc_status']] }}">{{ {'none':'Not verified','pending':'Under review','verified':'Verified','declined':'Declined'}[g.user['kyc_status']] }}</span>{{ icon('chev',18) }}</span></a>{% endif %}
   <a href="{{ url_for('recipients') }}"><i>{{ icon('users',20) }}</i>Saved recipients<span class="go">{{ icon('chev',18) }}</span></a>
   <a href="{{ url_for('profile') }}"><i>{{ icon('user',20) }}</i>Profile info<span class="go">{{ icon('chev',18) }}</span></a>
   <a href="{{ url_for('settings') }}"><i>{{ icon('gear',20) }}</i>Settings<span class="go">{{ icon('chev',18) }}</span></a>

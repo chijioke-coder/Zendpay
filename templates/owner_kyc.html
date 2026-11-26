@@ -2,12 +2,12 @@
 {% block title %}Verification · instantPay{% endblock %}
 {% block content %}
 <h1>Identity verification</h1>
-<p class="muted">Demo requests: only a document type is recorded. Your decision is sent to the customer as a notification.</p>
+<p class="muted">Submitted identity documents are accessible only to authorized management. Document links expire after 60 seconds.</p>
 {% for k in rows %}<section class="card"><div class="card-head"><div><b>{{ k['first_name'] }} {{ k['surname'] }}</b> <span class="pill {{ k['status'] }}">{{ k['status'] }}</span><br><small class="muted">{{ k['ref'] }} · {{ k['doc_type'] }} · {{ k['email'] }} · {{ k['country'] }} · {{ k['created_at']|dt }}</small></div></div>
-{% if k['note'] %}<p class="small">Note: {{ k['note'] }}</p>{% endif %}
+<div class="inline"><a class="btn sm" href="{{ url_for('owner_kyc_document', kid=k['id'], side='front') }}" target="_blank" rel="noopener">View front</a>{% if k['back_path'] %}<a class="btn sm" href="{{ url_for('owner_kyc_document', kid=k['id'], side='back') }}" target="_blank" rel="noopener">View back</a>{% endif %}</div>
 {% if k['status']=='pending' %}<form method="post" action="{{ url_for('owner_kyc_decide', kid=k['id']) }}" class="stack"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
   <label class="field"><small>MESSAGE TO CUSTOMER (OPTIONAL)</small><input name="message" maxlength="300"></label>
-  <div class="inline"><button name="decision" value="approve" class="btn sm ok">Approve</button><button name="decision" value="decline" class="btn sm bad">Decline</button></div></form>
+  <div class="inline"><button name="decision" value="approve" class="btn sm ok" onclick="return confirm('Confirm that you have reviewed and verified this customer’s identity?')">Approve</button><button name="decision" value="decline" class="btn sm bad">Decline</button></div></form>
 {% elif k['review_note'] %}<p class="small muted">Sent: {{ k['review_note'] }}</p>{% endif %}</section>
 {% else %}<section class="card"><p class="muted">No verification requests yet.</p></section>{% endfor %}
 {% endblock %}

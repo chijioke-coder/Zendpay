@@ -17,6 +17,8 @@
 <section class="card">
   <h3>Actions</h3>
   <p class="small muted">Identity: <span class="pill {{ u['kyc_status'] }}">{{ u['kyc_status'] }}</span></p>
+  <p class="small muted">Verification lobby: <b>{{ 'Visible' if u['kyc_lobby_enabled'] else 'Hidden' }}</b></p>
+  <form method="post" action="{{ url_for('owner_kyc_lobby_toggle', uid=u['id']) }}" class="inline actions"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="enabled" value="{{ 0 if u['kyc_lobby_enabled'] else 1 }}"><button class="btn sm {{ 'bad' if u['kyc_lobby_enabled'] else 'ok' }}">{{ 'Hide verification lobby' if u['kyc_lobby_enabled'] else 'Show verification lobby' }}</button></form>
   {% if u['status']=='pending' %}<p class="muted">Awaiting verification.</p>{% set url=url_for('owner_verify', uid=u['id']) %}{% include "_decide.html" %}
   {% elif u['status'] in ('active','restricted') %}
   <form method="post" action="{{ url_for('owner_customer_action', uid=u['id']) }}" class="stack"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="fund">

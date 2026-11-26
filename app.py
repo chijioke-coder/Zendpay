@@ -10,6 +10,10 @@ import re
 import secrets
 import sqlite3
 import time
+import json
+import urllib.request
+import urllib.error
+import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, ROUND_CEILING
@@ -56,7 +60,7 @@ def _secret():
 
 app.secret_key = _secret()
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=ON_VERCEL,
-                  PERMANENT_SESSION_LIFETIME=timedelta(days=30), MAX_CONTENT_LENGTH=1_000_000)
+                  PERMANENT_SESSION_LIFETIME=timedelta(days=30), MAX_CONTENT_LENGTH=11_000_000)
 
 # --------------------------------------------------------------------------- db
 SCHEMA = """
@@ -72,6 +76,7 @@ CREATE TABLE IF NOT EXISTS users(
   status TEXT NOT NULL DEFAULT 'pending',   -- pending|active|restricted|suspended|rejected|deleted
   status_note TEXT,
   kyc_status TEXT NOT NULL DEFAULT 'none',   -- none|pending|verified|declined
+  kyc_lobby_enabled INTEGER NOT NULL DEFAULT 1,
   balance INTEGER NOT NULL DEFAULT 0 CHECK(balance>=0),  -- minor units (cents)
   created_at TEXT NOT NULL, decided_at TEXT, last_login TEXT
 );
@@ -96,9 +101,15 @@ CREATE INDEX IF NOT EXISTS notif_user ON notifications(user_id, id);
 CREATE TABLE IF NOT EXISTS kyc_requests(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL, ref TEXT NOT NULL, doc_type TEXT NOT NULL, note TEXT,
+  front_path TEXT, back_path TEXT,
   status TEXT NOT NULL DEFAULT 'pending',            -- pending|approved|declined
   review_note TEXT, created_at TEXT NOT NULL, decided_at TEXT,
   FOREIGN KEY(user_id) REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS kyc_access_logs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_id INTEGER NOT NULL, kyc_request_id INTEGER NOT NULL,
+  action TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS saved_recipients(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -244,6 +255,81 @@ def sniff_image(b):
     return None
 
 
+KYC_BUCKET = "kyc-documents"
+KYC_MAX_FILE = 5 * 1024 * 1024
+KYC_ALLOWED = {
+    "image/jpeg": (b"\xff\xd8\xff",),
+    "image/png": (b"\x89PNG\r\n\x1a\n",),
+    "image/webp": (b"RIFF",),
+    "application/pdf": (b"%PDF-",),
+}
+
+
+def kyc_storage_request(method, endpoint, payload=None, content_type=None):
+    """Server-side Supabase Storage request. Service key never reaches the browser."""
+    base = (os.environ.get("SUPABASE_URL") or "").rstrip("/")
+    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or ""
+    if not base or not key:
+        raise RuntimeError("KYC storage is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.")
+    data = payload
+    headers = {"apikey": key, "Authorization": "Bearer " + key}
+    if content_type:
+        headers["Content-Type"] = content_type
+    elif isinstance(payload, (dict, list)):
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(base + "/storage/v1/" + endpoint.lstrip("/"), data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=25) as res:
+            raw = res.read()
+            return json.loads(raw.decode("utf-8")) if raw else {}
+    except urllib.error.HTTPError as e:
+        # Do not log response bodies: storage errors can contain sensitive paths/details.
+        raise RuntimeError(f"Supabase Storage returned HTTP {e.code}.") from None
+
+
+def validate_kyc_upload(file_storage, label):
+    if not file_storage or not file_storage.filename:
+        raise ValueError(f"Upload the {label} of your document.")
+    data = file_storage.read(KYC_MAX_FILE + 1)
+    file_storage.stream.seek(0)
+    if not data or len(data) > KYC_MAX_FILE:
+        raise ValueError(f"The {label} file must be between 1 byte and 5 MB.")
+    claimed = (file_storage.mimetype or "").lower()
+    if claimed not in KYC_ALLOWED:
+        raise ValueError(f"The {label} must be a JPEG, PNG, WebP or PDF.")
+    if claimed == "image/webp":
+        valid = data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    else:
+        valid = data.startswith(KYC_ALLOWED[claimed])
+    if not valid:
+        raise ValueError(f"The {label} file content does not match its file type.")
+    return data, claimed
+
+
+def upload_kyc_file(path, data, content_type):
+    encoded = "/".join(urllib.parse.quote(part, safe="") for part in path.split("/"))
+    kyc_storage_request("POST", f"object/{KYC_BUCKET}/{encoded}", data,
+                        content_type=content_type)
+
+
+def delete_kyc_files(paths):
+    paths = [x for x in paths if x]
+    if not paths:
+        return
+    kyc_storage_request("DELETE", f"object/{KYC_BUCKET}", {"prefixes": paths})
+
+
+def signed_kyc_url(path):
+    encoded = "/".join(urllib.parse.quote(part, safe="") for part in path.split("/"))
+    result = kyc_storage_request("POST", f"object/sign/{KYC_BUCKET}/{encoded}", {"expiresIn": 60})
+    signed = result.get("signedURL") or result.get("signedUrl")
+    if not signed:
+        raise RuntimeError("Supabase did not return a signed document URL.")
+    base = (os.environ.get("SUPABASE_URL") or "").rstrip("/")
+    return signed if signed.startswith("http") else base + (signed if signed.startswith("/") else "/" + signed)
+
+
 def seed_owner(db):
     """Create the single owner account from the OWNER_EMAIL / OWNER_PASSWORD environment variables
     (set them in Vercel). Runs only while no owner exists. Locally, with no variables set, a random
@@ -278,6 +364,14 @@ def init_db():
     if not IS_PG:  # on Supabase the schema comes from supabase/migrations/*.sql
         with sqlite3.connect(DB_PATH) as c:
             c.executescript(SCHEMA)
+            user_cols = {r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()}
+            if "kyc_lobby_enabled" not in user_cols:
+                c.execute("ALTER TABLE users ADD COLUMN kyc_lobby_enabled INTEGER NOT NULL DEFAULT 1")
+            kyc_cols = {r[1] for r in c.execute("PRAGMA table_info(kyc_requests)").fetchall()}
+            if "front_path" not in kyc_cols:
+                c.execute("ALTER TABLE kyc_requests ADD COLUMN front_path TEXT")
+            if "back_path" not in kyc_cols:
+                c.execute("ALTER TABLE kyc_requests ADD COLUMN back_path TEXT")
     db = DB()
     try:
         if not IS_PG:  # local only; on Supabase the migration does this
@@ -593,10 +687,61 @@ def login():
 
 
 # ------------------------------------------------------------------ forgotten password
-# No email is sent. The person enters their email; if it exists they must prove it is them with the phone number
-# and 4-digit transaction PIN they registered with, then they choose a new password. All attempts are rate limited.
-def reset_eligible(u):
-    return bool(u) and u["role"] != "owner" and u["status"] not in ("deleted", "rejected")
+# The code email is sent by SUPABASE (its Auth email sender). We ask Supabase to email a 6-digit code to the
+# address, then check the code with Supabase. Nothing about the account itself lives in Supabase Auth.
+# Needs SUPABASE_URL and SUPABASE_ANON_KEY. Without them, local (SQLite) runs print the code in the console instead.
+SUPABASE_URL = (os.environ.get("SUPABASE_URL") or os.environ.get("NEXT_PUBLIC_SUPABASE_URL") or
+                os.environ.get("VITE_SUPABASE_URL") or "").rstrip("/")
+SUPABASE_KEY = (os.environ.get("SUPABASE_ANON_KEY") or os.environ.get("NEXT_PUBLIC_SUPABASE_ANON_KEY") or
+                os.environ.get("VITE_SUPABASE_ANON_KEY") or os.environ.get("SUPABASE_PUBLISHABLE_KEY") or "")
+
+
+def supabase_call(path, payload):
+    """POST to Supabase Auth. Returns (http_status, parsed_json_or_{}). Status 0 = could not reach it."""
+    req = urllib.request.Request(SUPABASE_URL + path, data=json.dumps(payload).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "apikey": SUPABASE_KEY})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            body = r.read()
+            return r.status, (json.loads(body) if body else {})
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except Exception:
+            return e.code, {}
+    except Exception:
+        return 0, {}
+
+
+def reset_mail_ready():
+    return bool(SUPABASE_URL and SUPABASE_KEY) or not IS_PG
+
+
+def send_reset_code(email):
+    """Returns None on success, or a message to show the person."""
+    if SUPABASE_URL and SUPABASE_KEY:
+        st, body = supabase_call("/auth/v1/otp", {"email": email, "create_user": True})
+        if st == 429 or (body.get("error_code") == "over_email_send_rate_limit") or "security purposes" in str(body.get("msg", "")):
+            return "Please wait a minute before asking for another code."
+        if st != 200:
+            return "We couldn't send the email right now. Try again shortly."
+        return None
+    if IS_PG:
+        return "Password reset by email is not set up yet."
+    code = f"{secrets.randbelow(10**6):06d}"  # local development only
+    session["fp_dev"] = generate_password_hash(code)
+    print(f"[instantpay] DEV reset code for {email}: {code}")
+    return None
+
+
+def check_reset_code(email, code):
+    if SUPABASE_URL and SUPABASE_KEY:
+        for kind in ("email", "signup", "magiclink"):
+            st, _ = supabase_call("/auth/v1/verify", {"type": kind, "email": email, "token": code})
+            if st == 200:
+                return True
+        return False
+    return bool(session.get("fp_dev")) and check_password_hash(session["fp_dev"], code)
 
 
 @app.route("/forgot", methods=["GET", "POST"])
@@ -605,43 +750,49 @@ def forgot():
         return redirect(url_for("index"))
     if request.method == "POST":
         email = request.form.get("email", "").strip().lower()
-        key = f"fp:{client_ip()}"
-        if throttled(key, 10, 900):
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            flash("Enter a valid email address.", "error")
+            return redirect(url_for("forgot"))
+        k1, k2 = f"fp:{client_ip()}", f"fpe:{email}"
+        if throttled(k1, 8, 900) or throttled(k2, 3, 900):
             flash("Too many requests. Try again in a few minutes.", "error")
             return redirect(url_for("forgot"))
-        hit(key)
+        hit(k1)
+        hit(k2)
         u = get_db().execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
         session.pop("fp_ok", None)
-        if not reset_eligible(u):
-            session.pop("fp_email", None)
-            flash("We couldn't find an account with that email.", "error")
-            return redirect(url_for("forgot"))
         session["fp_email"] = email
-        return redirect(url_for("forgot_verify"))
+        if u and u["role"] != "owner" and u["status"] not in ("deleted", "rejected"):
+            err = send_reset_code(email)
+            if err:
+                flash(err, "error")
+                return redirect(url_for("forgot"))
+            log("Password reset requested", email)
+        flash("If that email has an account, we've sent a 6-digit code. It expires in a few minutes.", "ok")
+        return redirect(url_for("forgot_code"))
     return render_template("forgot.html")
 
 
-@app.route("/forgot/verify", methods=["GET", "POST"])
-def forgot_verify():
+@app.route("/forgot/code", methods=["GET", "POST"])
+def forgot_code():
     email = session.get("fp_email")
     if not email:
         return redirect(url_for("forgot"))
     if request.method == "POST":
+        code = re.sub(r"\D", "", request.form.get("code", ""))
         key = f"fpv:{email}"
         if throttled(key, 5, 900):
-            flash("Too many wrong attempts. Try again in 15 minutes.", "error")
+            flash("Too many wrong codes. Request a new code in a few minutes.", "error")
             return redirect(url_for("forgot"))
         u = get_db().execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
-        phone = re.sub(r"\D", "", request.form.get("phone", ""))
-        pin = request.form.get("pin", "")
-        if reset_eligible(u) and phone and phone.lstrip("0") in (u["phone"].lstrip("0"), (u["dial"] + u["phone"]).lstrip("0")) \
-                and re.fullmatch(r"\d{4}", pin) and u["pin_hash"] and check_password_hash(u["pin_hash"], pin):
+        if len(code) == 6 and u and u["role"] != "owner" and u["status"] not in ("deleted", "rejected") \
+                and check_reset_code(email, code):
             session["fp_ok"] = [email, int(time.time())]
             return redirect(url_for("forgot_new"))
         hit(key)
-        flash("Those details don't match our records.", "error")
-        return redirect(url_for("forgot_verify"))
-    return render_template("forgot_verify.html", email=email)
+        flash("That code is wrong or has expired.", "error")
+        return redirect(url_for("forgot_code"))
+    return render_template("forgot_code.html", email=email)
 
 
 @app.route("/forgot/new", methods=["GET", "POST"])
@@ -752,8 +903,7 @@ def notifications():
     return render_template("notifications.html", rows=rows, nav="me")
 
 
-# Identity verification is a SIMULATION: only a document *type* is chosen. No document number or image is
-# ever collected, and the page says so. instantPay management reviews the request and replies by notification.
+# Identity document submission. Documents are stored in a private Supabase bucket.
 KYC_DOCS = ["National ID", "Passport", "Driver's licence"]
 
 
@@ -761,21 +911,52 @@ KYC_DOCS = ["National ID", "Passport", "Driver's licence"]
 @login_required
 def kyc():
     u, db = g.user, get_db()
+    if not u["kyc_lobby_enabled"]:
+        flash("The verification section is currently unavailable. Contact support if you need help.", "warn")
+        return redirect(url_for("me"))
     if request.method == "POST":
-        if u["kyc_status"] in ("pending", "verified"):
-            flash("Your identity verification is already " + ("under review." if u["kyc_status"] == "pending" else "complete."), "ok")
-        elif request.form.get("doc") not in KYC_DOCS or not request.form.get("ack"):
-            flash("Choose a document type and tick the confirmation.", "error")
-        else:
-            ref = "KYC-" + "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
-            note = request.form.get("note", "").strip()[:200]
-            db.execute("INSERT INTO kyc_requests(user_id,ref,doc_type,note,created_at) VALUES(?,?,?,?,?)",
-                       (u["id"], ref, request.form["doc"], note, now()))
+        if u["kyc_status"] == "pending":
+            flash("Your identity verification is already under review.", "ok")
+            return redirect(url_for("kyc"))
+        if u["kyc_status"] == "verified":
+            flash("Your identity verification is complete.", "ok")
+            return redirect(url_for("kyc"))
+        doc = request.form.get("doc", "")
+        if doc not in KYC_DOCS or not request.form.get("ack"):
+            flash("Choose a document type and confirm the submission.", "error")
+            return redirect(url_for("kyc"))
+        front_path = back_path = None
+        try:
+            front_data, front_type = validate_kyc_upload(request.files.get("front"), "front")
+            back_data = back_type = None
+            if doc != "Passport":
+                back_data, back_type = validate_kyc_upload(request.files.get("back"), "back")
+            ref = "KYC-" + "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
+            folder = f"{u['id']}/{uuid.uuid4().hex}"
+            ext = {"image/jpeg":"jpg", "image/png":"png", "image/webp":"webp", "application/pdf":"pdf"}
+            front_path = f"{folder}/front.{ext[front_type]}"
+            upload_kyc_file(front_path, front_data, front_type)
+            if back_data is not None:
+                back_path = f"{folder}/back.{ext[back_type]}"
+                upload_kyc_file(back_path, back_data, back_type)
+            db.execute("INSERT INTO kyc_requests(user_id,ref,doc_type,note,front_path,back_path,created_at) VALUES(?,?,?,?,?,?,?)",
+                       (u["id"], ref, doc, "", front_path, back_path, now()))
             db.execute("UPDATE users SET kyc_status='pending' WHERE id=?", (u["id"],))
-            notify(db, u["id"], "Verification submitted",
-                   f"Reference {ref}. instantPay management will review it and update you here.")
+            notify(db, u["id"], "Verification submitted", f"Reference {ref}. Your documents are awaiting review.")
             log("KYC submitted", f"{u['email']} {ref}")
-            flash("Submitted for review. We'll update you in Notifications.", "ok")
+            flash("Your documents have been submitted securely for review.", "ok")
+        except (ValueError, RuntimeError, urllib.error.URLError) as e:
+            try:
+                delete_kyc_files([front_path, back_path])
+            except Exception:
+                pass
+            flash(str(e) if isinstance(e, ValueError) else "We could not securely store your documents. Please try again later.", "error")
+        except Exception:
+            try:
+                delete_kyc_files([front_path, back_path])
+            except Exception:
+                pass
+            flash("We could not complete your submission. Please try again later.", "error")
         return redirect(url_for("kyc"))
     hist = db.execute("SELECT * FROM kyc_requests WHERE user_id=? ORDER BY id DESC LIMIT 5", (u["id"],)).fetchall()
     return render_template("kyc.html", hist=hist, docs=KYC_DOCS, nav="me")
@@ -1171,6 +1352,27 @@ def owner_kyc():
     return render_template("owner_kyc.html", rows=rows, onav="kyc")
 
 
+@app.route("/owner/kyc/<int:kid>/document/<side>")
+@owner_required
+def owner_kyc_document(kid, side):
+    if side not in ("front", "back"):
+        abort(404)
+    db = get_db()
+    row = db.execute("SELECT * FROM kyc_requests WHERE id=?", (kid,)).fetchone()
+    if not row:
+        abort(404)
+    path = row["front_path"] if side == "front" else row["back_path"]
+    if not path:
+        abort(404)
+    try:
+        url = signed_kyc_url(path)
+        db.execute("INSERT INTO kyc_access_logs(owner_id,kyc_request_id,action,created_at) VALUES(?,?,?,?)",
+                   (g.user["id"], kid, "view_" + side, now()))
+        return redirect(url, code=302)
+    except Exception:
+        abort(503, "Document viewing is temporarily unavailable.")
+
+
 @app.route("/owner/kyc/<int:kid>", methods=["POST"])
 @owner_required
 def owner_kyc_decide(kid):
@@ -1184,7 +1386,8 @@ def owner_kyc_decide(kid):
     msg = request.form.get("message", "").strip()[:300]
     db.execute("UPDATE kyc_requests SET status=?, review_note=?, decided_at=? WHERE id=?",
                ("approved" if ok else "declined", msg, now(), kid))
-    db.execute("UPDATE users SET kyc_status=? WHERE id=?", ("verified" if ok else "declined", k["user_id"]))
+    db.execute("UPDATE users SET kyc_status=?, kyc_lobby_enabled=? WHERE id=?",
+               ("verified" if ok else "declined", 0 if ok else 1, k["user_id"]))
     if ok:
         notify(db, k["user_id"], "Identity verification approved", msg or f"Reference {k['ref']} has been verified. Thank you.")
     else:
@@ -1238,6 +1441,20 @@ def owner_customer(uid):
                       (f"%{u['email']}%",)).fetchall()
     kycs = db.execute("SELECT * FROM kyc_requests WHERE user_id=? ORDER BY id DESC LIMIT 5", (uid,)).fetchall()
     return render_template("owner_customer.html", u=u, txs=txs, acts=acts, kycs=kycs, onav="cust")
+
+
+@app.route("/owner/customers/<int:uid>/kyc-lobby", methods=["POST"])
+@owner_required
+def owner_kyc_lobby_toggle(uid):
+    db = get_db()
+    u = db.execute("SELECT * FROM users WHERE id=? AND role='user'", (uid,)).fetchone()
+    if not u:
+        abort(404)
+    enabled = request.form.get("enabled") == "1"
+    db.execute("UPDATE users SET kyc_lobby_enabled=? WHERE id=?", (enabled, uid))
+    log("KYC lobby enabled" if enabled else "KYC lobby disabled", u["email"])
+    flash("Verification lobby is now " + ("visible" if enabled else "hidden") + " for this customer.", "ok")
+    return redirect(url_for("owner_customer", uid=uid))
 
 
 @app.route("/owner/customers/<int:uid>/action", methods=["POST"])
@@ -1539,7 +1756,7 @@ def healthz():
 def err_page(e):
     code = getattr(e, "code", 500) or 500
     msg = {400: getattr(e, "description", "Bad request."), 404: "We couldn't find that page.",
-           413: "That file is too large (the limit is 1 MB).",
+           413: "That upload is too large. The total request limit is 11 MB.",
            500: "Something went wrong on our side. Please try again in a moment."}.get(code, "Something went wrong.")
     return render_template("error.html", code=code, msg=msg), code
 
