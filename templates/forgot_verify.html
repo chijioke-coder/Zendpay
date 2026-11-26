@@ -1,0 +1,12 @@
+{% extends "auth_base.html" %}
+{% block title %}Confirm it's you · instantPay{% endblock %}
+{% block content %}
+<h1>Confirm it's you</h1>
+<p class="sub">Account found for <b>{{ email }}</b>. Enter the phone number and 4-digit transaction PIN you registered with.</p>
+<form method="post" class="stack"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <label class="field"><small>PHONE NUMBER</small><input name="phone" inputmode="tel" placeholder="Registered phone number" required autocomplete="tel"></label>
+  <label class="field pw"><small>TRANSACTION PIN</small><input type="password" name="pin" inputmode="numeric" maxlength="4" placeholder="4 digits" required autocomplete="off"><button type="button" class="eye" data-eye aria-label="Show PIN">{{ icon('eye',20) }}{{ icon('eye-off',20) }}</button></label>
+  <button class="btn primary">Verify</button></form>
+<p class="center muted small">Forgot your PIN as well? Contact instantPay management.</p>
+<p class="center muted"><a href="{{ url_for('login') }}">Back to sign in</a></p>
+{% endblock %}
