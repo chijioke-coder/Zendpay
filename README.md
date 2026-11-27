@@ -20,3 +20,12 @@ The site asks Supabase Auth to email a 6-digit code, then checks the code. In th
 1. Authentication > Emails > Templates: open **Confirm signup** and **Magic link**, paste `supabase/email-templates/code-email.html` into both, and set the subject to `Your instantPay verification code`.
 2. Authentication > Emails > SMTP Settings: turn on **custom SMTP** (any provider, e.g. Resend or Brevo free tier) and set Sender name `instantPay` and your own sender address. This is the only way to change the From name; Supabase's built-in sender always says "Supabase Auth" and allows just a few emails per hour.
 3. Authentication > Providers > Email: keep Email enabled. Customers' accounts stay in this app's own tables; Supabase only sends and checks the code.
+
+### Secure KYC document viewing
+Set `KYC_VIEW_PASSWORD_HASH` in Vercel Production to a Werkzeug password hash (not the plain password). Generate it locally with:
+
+```bash
+python -c 'from getpass import getpass; from werkzeug.security import generate_password_hash; print(generate_password_hash(getpass("Shared KYC viewing password: ")))' 
+```
+
+Copy the printed hash into Vercel as a Sensitive environment variable, then redeploy. The shared password is requested for every individual document view and is not stored in the browser session. Keep `SUPABASE_SERVICE_ROLE_KEY` server-side only. The `kyc-documents` bucket must remain private.

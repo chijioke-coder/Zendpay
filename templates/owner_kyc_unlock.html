@@ -1,0 +1,14 @@
+{% extends "owner_base.html" %}
+{% block title %}Secure document access · instantPay{% endblock %}
+{% block content %}
+<section class="card" style="max-width:520px;margin:24px auto">
+  <h1>Secure document access</h1>
+  <p class="muted">Enter the shared management KYC viewing password to open the {{ side }} document for reference {{ customer_ref }}. You must enter it each time you view a document.</p>
+  <form method="post" class="stack" autocomplete="off">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label class="field"><small>KYC VIEWING PASSWORD</small><input type="password" name="view_password" required autocomplete="current-password" autofocus></label>
+    <button class="btn primary">Unlock document</button>
+    <a class="btn" href="{{ url_for('owner_kyc') }}">Cancel</a>
+  </form>
+</section>
+{% endblock %}

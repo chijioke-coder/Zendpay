@@ -11,6 +11,7 @@ import secrets
 import sqlite3
 import time
 import json
+import logging
 import urllib.request
 import urllib.error
 import uuid
@@ -59,6 +60,7 @@ def _secret():
 
 
 app.secret_key = _secret()
+logger = logging.getLogger(__name__)
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=ON_VERCEL,
                   PERMANENT_SESSION_LIFETIME=timedelta(days=30), MAX_CONTENT_LENGTH=11_000_000)
 
@@ -284,8 +286,12 @@ def kyc_storage_request(method, endpoint, payload=None, content_type=None):
             raw = res.read()
             return json.loads(raw.decode("utf-8")) if raw else {}
     except urllib.error.HTTPError as e:
-        # Do not log response bodies: storage errors can contain sensitive paths/details.
+        # Log only the HTTP status and operation category; never response bodies, keys or paths.
+        logger.error("KYC storage request failed: HTTP %s (%s)", e.code, method)
         raise RuntimeError(f"Supabase Storage returned HTTP {e.code}.") from None
+    except (urllib.error.URLError, TimeoutError) as e:
+        logger.error("KYC storage connection failed (%s)", type(e).__name__)
+        raise RuntimeError("Supabase Storage connection failed.") from None
 
 
 def validate_kyc_upload(file_storage, label):
@@ -1346,15 +1352,17 @@ def owner_verify(uid):
 @app.route("/owner/kyc")
 @owner_required
 def owner_kyc():
-    rows = get_db().execute("""SELECT k.*, u.first_name, u.surname, u.email, u.account_number, u.country
+    rows = get_db().execute("""SELECT k.*, u.first_name, u.surname, u.email, u.account_number, u.country,
+                                      u.kyc_lobby_enabled
                                FROM kyc_requests k JOIN users u ON u.id=k.user_id
                                ORDER BY CASE WHEN k.status='pending' THEN 0 ELSE 1 END, k.id DESC LIMIT 200""").fetchall()
     return render_template("owner_kyc.html", rows=rows, onav="kyc")
 
 
-@app.route("/owner/kyc/<int:kid>/document/<side>")
+@app.route("/owner/kyc/<int:kid>/document/<side>", methods=["GET", "POST"])
 @owner_required
 def owner_kyc_document(kid, side):
+    """Require the shared management KYC password for every individual document view."""
     if side not in ("front", "back"):
         abort(404)
     db = get_db()
@@ -1364,13 +1372,31 @@ def owner_kyc_document(kid, side):
     path = row["front_path"] if side == "front" else row["back_path"]
     if not path:
         abort(404)
+    if request.method == "GET":
+        return render_template("owner_kyc_unlock.html", kid=kid, side=side,
+                               customer_ref=row["ref"])
+
+    password_hash = (os.environ.get("KYC_VIEW_PASSWORD_HASH") or "").strip()
+    if not password_hash:
+        logger.error("KYC document viewing is not configured: KYC_VIEW_PASSWORD_HASH is missing")
+        abort(503, "Secure document viewing is not configured. Contact the system administrator.")
+    if not check_password_hash(password_hash, request.form.get("view_password", "")):
+        # Avoid recording the submitted password or any document metadata in logs.
+        flash("The KYC viewing password is incorrect.", "bad")
+        return render_template("owner_kyc_unlock.html", kid=kid, side=side,
+                               customer_ref=row["ref"]), 403
     try:
         url = signed_kyc_url(path)
         db.execute("INSERT INTO kyc_access_logs(owner_id,kyc_request_id,action,created_at) VALUES(?,?,?,?)",
                    (g.user["id"], kid, "view_" + side, now()))
-        return redirect(url, code=302)
-    except Exception:
-        abort(503, "Document viewing is temporarily unavailable.")
+        response = redirect(url, code=302)
+        response.headers["Cache-Control"] = "no-store, private"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+    except Exception as exc:
+        logger.error("KYC document link generation failed (%s)", type(exc).__name__)
+        abort(503, "Document viewing is temporarily unavailable. Check the server's safe KYC storage diagnostics.")
 
 
 @app.route("/owner/kyc/<int:kid>", methods=["POST"])
