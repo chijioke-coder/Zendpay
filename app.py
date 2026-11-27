@@ -333,7 +333,14 @@ def signed_kyc_url(path):
     if not signed:
         raise RuntimeError("Supabase did not return a signed document URL.")
     base = (os.environ.get("SUPABASE_URL") or "").rstrip("/")
-    return signed if signed.startswith("http") else base + (signed if signed.startswith("/") else "/" + signed)
+    if signed.startswith("http://") or signed.startswith("https://"):
+        return signed
+    # Supabase Storage returns a path relative to /storage/v1, e.g.
+    # /object/sign/<bucket>/<path>?token=... . The API prefix is required
+    # when redirecting the browser to the signed document.
+    if signed.startswith("/storage/v1/"):
+        return base + signed
+    return base + "/storage/v1" + (signed if signed.startswith("/") else "/" + signed)
 
 
 def seed_owner(db):
